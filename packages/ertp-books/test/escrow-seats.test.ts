@@ -6,6 +6,9 @@
 
 import test, { type ExecutionContext } from 'ava';
 import Database from 'better-sqlite3';
+import { makeLiveslots } from '@vattr/toybox/src/vat/liveslots.js';
+import { makeMemoryVatstore } from '@vattr/toybox/test/memory-vatstore.js';
+import type { MapStore, Zone } from '@vattr/toybox/src/types.js';
 import type { Brand, NatAmount, Payment } from '../src/ertp-types.js';
 import {
   createIssuerKit,
@@ -16,12 +19,9 @@ import {
   type SqlDatabase,
 } from '../src/index.js';
 import { mockMakeGuid } from '../src/guids.js';
-import { defaultZone } from '../src/jessie-tools.js';
 import { wrapBetterSqlite3Database } from '../src/sqlite-shim.js';
 import type { Guid, IssuerKitForCommodity } from '../src/types.js';
 import { makeTestClock } from './mock-io.js';
-
-const { freeze } = Object;
 
 type Kind = 'usdc' | 'stock';
 const otherKind = (kind: Kind): Kind => (kind === 'usdc' ? 'stock' : 'usdc');
@@ -34,6 +34,14 @@ type Faults = {
   onPrepare?: (sql: string) => void;
 };
 
+/** The vat's root zone in one incarnation, over `kv`. */
+const startVat = (kv: ReturnType<typeof makeMemoryVatstore>): Zone => {
+  const send = () => Promise.reject(Error('no kernel here'));
+  const { zone } = makeLiveslots({ send, kv });
+  if (!zone) throw Error('liveslots made no zone');
+  return zone;
+};
+
 /**
  * One incarnation of the books: kits and escrows over `db`, as the
  * ledger in ertp-clerk wires them.
@@ -41,6 +49,7 @@ type Faults = {
 const openBooks = ({
   db,
   transact,
+  zone,
   commodities,
   makeGuid,
   nowMs,
@@ -48,6 +57,7 @@ const openBooks = ({
 }: {
   db: SqlDatabase;
   transact: <T>(fn: () => T) => T;
+  zone: Zone;
   commodities: Record<Kind, Guid>;
   makeGuid: () => Guid;
   nowMs: () => number;
@@ -57,7 +67,7 @@ const openBooks = ({
   const provideKit = (commodityGuid: Guid) => {
     let kit = kitsByGuid.get(commodityGuid);
     if (!kit) {
-      kit = openIssuerKit({ db, commodityGuid, makeGuid, nowMs });
+      kit = openIssuerKit({ db, commodityGuid, makeGuid, nowMs, zone });
       kitsByGuid.set(commodityGuid, kit);
     }
     return kit;
@@ -74,7 +84,7 @@ const openBooks = ({
   };
   const openPurse = (commodityGuid: Guid, accountGuid: Guid) =>
     provideKit(commodityGuid).accounts.openAccountPurse(accountGuid);
-  const escrowDb: SqlDatabase = freeze({
+  const escrowDb: SqlDatabase = harden({
     exec: db.exec,
     prepare: <P extends unknown[], R>(sql: string) => {
       faults.onPrepare?.(sql);
@@ -84,7 +94,7 @@ const openBooks = ({
   const escrows = makeEscrows({
     db: escrowDb,
     transact,
-    zone: defaultZone,
+    zone: zone.subZone('escrows'),
     makeGuid,
     commodityOfBrand,
     issuerOf: commodityGuid => {
@@ -99,7 +109,7 @@ const openBooks = ({
     openHolding: openPurse,
     depositFacetOf: (commodityGuid, accountGuid) => {
       const facet = openPurse(commodityGuid, accountGuid).getDepositFacet();
-      return freeze({
+      return harden({
         receive: (payment: object) => {
           faults.onRelease?.();
           return facet.receive(payment);
@@ -115,7 +125,7 @@ const openBooks = ({
   });
   const issuers = { usdc: kits.usdc.kit.issuer, stock: kits.stock.kit.issuer };
   const amount = (kind: Kind, value: bigint): NatAmount =>
-    freeze({ brand: kits[kind].kit.brand, value });
+    harden({ brand: kits[kind].kit.brand, value });
   /** what all the escrows' holdings of `kind` add up to */
   const held = (kind: Kind) => {
     const rows = db
@@ -140,31 +150,48 @@ type Books = ReturnType<typeof openBooks>;
 type Issuers = Books['issuers'];
 type Seat = ReturnType<Books['escrows']['makeEscrow']>['a'];
 
+/**
+ * The books in a vat whose zone is durable over `kv`: `restart` starts
+ * the vat's next incarnation, over the same ledger and the same `kv`.
+ */
 const makeScenario = (t: ExecutionContext, faults: Faults = {}) => {
   const rawDb = new Database(':memory:');
   t.teardown(() => rawDb.close());
   const db = wrapBetterSqlite3Database(rawDb);
   const transact = <T>(fn: () => T): T => rawDb.transaction(fn)();
   initGnuCashSchema(db);
+  const kv = makeMemoryVatstore();
   const makeGuid = mockMakeGuid();
   const nowMs = makeTestClock();
-  const createCommodity = (mnemonic: string) =>
-    createIssuerKit({
+  const commodities = (() => {
+    const zone = startVat(kv);
+    const createCommodity = (mnemonic: string) =>
+      createIssuerKit({
+        db,
+        commodity: { namespace: 'COMMODITY', mnemonic },
+        makeGuid,
+        nowMs,
+        zone,
+      }).commodityGuid;
+    return { usdc: createCommodity('USDC'), stock: createCommodity('STOCK') };
+  })();
+  const restart = () => {
+    const zone = startVat(kv);
+    const books = openBooks({
       db,
-      commodity: { namespace: 'COMMODITY', mnemonic },
+      transact,
+      zone,
+      commodities,
       makeGuid,
       nowMs,
-    }).commodityGuid;
-  const commodities = {
-    usdc: createCommodity('USDC'),
-    stock: createCommodity('STOCK'),
+      faults,
+    });
+    return { zone, books };
   };
-  const restart = () =>
-    openBooks({ db, transact, commodities, makeGuid, nowMs, faults });
   const countAccounts = () =>
     db.prepare<[], { n: number }>('SELECT count(*) AS n FROM accounts').get()
       ?.n;
-  return { books: restart(), restart, countAccounts };
+  return { ...restart(), restart, countAccounts };
 };
 
 /**
@@ -175,6 +202,7 @@ const makeScenario = (t: ExecutionContext, faults: Faults = {}) => {
  * @param endowment - what it starts with, of `kind`
  */
 const makeTrader = (
+  zone: Zone,
   kind: Kind,
   issuers: Issuers,
   endowment: Payment<'nat'>,
@@ -185,12 +213,12 @@ const makeTrader = (
   };
   purses[kind].deposit(endowment);
   const payout = purses[otherKind(kind)].getDepositFacet();
-  return freeze({
+  return zone.exo('Trader', undefined, {
     /** @param shortBy - how much less than the terms it gives; a cheat */
-    trade: async (seat: Seat, shortBy = 0n) => {
+    async trade(seat: Seat, shortBy = 0n) {
       const { give } = seat.getTerms();
       const payment = purses[kind].withdraw(
-        freeze({ ...give, value: give.value - shortBy }),
+        harden({ ...give, value: give.value - shortBy }),
       );
       try {
         return await seat.offer(
@@ -208,7 +236,7 @@ const makeTrader = (
       }
     },
     /** a purse where a deposit facet belongs */
-    offerPurseAsRefund: async (seat: Seat) => {
+    async offerPurseAsRefund(seat: Seat) {
       const payment = purses[kind].withdraw(seat.getTerms().give);
       try {
         // @ts-expect-error a purse where a deposit facet belongs
@@ -218,9 +246,14 @@ const makeTrader = (
         throw err;
       }
     },
-    payout,
-    getBalances: () =>
-      [purses.usdc, purses.stock].map(p => p.getCurrentAmount().value),
+    getPayout() {
+      return payout;
+    },
+    getBalances() {
+      return harden(
+        [purses.usdc, purses.stock].map(p => p.getCurrentAmount().value),
+      );
+    },
   });
 };
 
@@ -228,15 +261,20 @@ const mintFor =
   ({ kits }: Books) =>
   (kind: Kind, value: bigint) =>
     kits[kind].kit.mint.mintPayment(
-      freeze({ brand: kits[kind].kit.brand, value }),
+      harden({ brand: kits[kind].kit.brand, value }),
     );
 
-const startTraders = (books: Books) => {
+const startTraders = (zone: Zone, books: Books) => {
   const mint = mintFor(books);
   const { issuers } = books;
   return {
-    alice: makeTrader('usdc', issuers, mint('usdc', 1000n)),
-    bob: makeTrader('stock', issuers, mint('stock', 10n)),
+    alice: makeTrader(
+      zone.subZone('alice'),
+      'usdc',
+      issuers,
+      mint('usdc', 1000n),
+    ),
+    bob: makeTrader(zone.subZone('bob'), 'stock', issuers, mint('stock', 10n)),
   };
 };
 type Trader = ReturnType<typeof makeTrader>;
@@ -259,8 +297,8 @@ const assertConserved = (
 };
 
 test('escrow swaps USDC for stock', async t => {
-  const { books } = makeScenario(t);
-  const { alice, bob } = startTraders(books);
+  const { zone, books } = makeScenario(t);
+  const { alice, bob } = startTraders(zone, books);
   const { a, b } = books.escrows.makeEscrow(
     books.amount('usdc', 300n),
     books.amount('stock', 3n),
@@ -273,8 +311,8 @@ test('escrow swaps USDC for stock', async t => {
 });
 
 test('a short offer is refused and the escrow stays open', async t => {
-  const { books } = makeScenario(t);
-  const { alice, bob } = startTraders(books);
+  const { zone, books } = makeScenario(t);
+  const { alice, bob } = startTraders(zone, books);
   const { a, b } = books.escrows.makeEscrow(
     books.amount('usdc', 300n),
     books.amount('stock', 3n),
@@ -288,8 +326,8 @@ test('a short offer is refused and the escrow stays open', async t => {
 });
 
 test('cancel refunds what was offered; later offers are refused', async t => {
-  const { books } = makeScenario(t);
-  const { alice, bob } = startTraders(books);
+  const { zone, books } = makeScenario(t);
+  const { alice, bob } = startTraders(zone, books);
   const { a, b } = books.escrows.makeEscrow(
     books.amount('usdc', 300n),
     books.amount('stock', 3n),
@@ -303,8 +341,8 @@ test('cancel refunds what was offered; later offers are refused', async t => {
 });
 
 test('a settled escrow refuses offers and cancels', async t => {
-  const { books } = makeScenario(t);
-  const { alice, bob } = startTraders(books);
+  const { zone, books } = makeScenario(t);
+  const { alice, bob } = startTraders(zone, books);
   const { a, b } = books.escrows.makeEscrow(
     books.amount('usdc', 300n),
     books.amount('stock', 3n),
@@ -316,8 +354,8 @@ test('a settled escrow refuses offers and cancels', async t => {
 });
 
 test('a purse in place of a deposit facet is refused', async t => {
-  const { books } = makeScenario(t);
-  const { alice } = startTraders(books);
+  const { zone, books } = makeScenario(t);
+  const { alice } = startTraders(zone, books);
   const { a } = books.escrows.makeEscrow(
     books.amount('usdc', 300n),
     books.amount('stock', 3n),
@@ -329,22 +367,25 @@ test('a purse in place of a deposit facet is refused', async t => {
   t.is(a.getState(), 'open');
 });
 
-test('an escrow outlives a restart between the two offers', async t => {
-  const { books: one, restart } = makeScenario(t);
-  const { alice } = startTraders(one);
+test('an escrow seat outlives a restart between the two offers', async t => {
+  const { zone, books: one, restart } = makeScenario(t);
+  const { alice } = startTraders(zone, one);
   const { a, b } = one.escrows.makeEscrow(
     one.amount('usdc', 300n),
     one.amount('stock', 3n),
   );
   await alice.trade(a);
+  const kept: MapStore<string, Seat> = zone.mapStore('kept');
+  kept.init('b', b);
   const seatB = one.escrows.describeSeat(b);
-  const alicePayout = one.kits.stock.depositFacetGuidOf(alice.payout);
+  const alicePayout = one.kits.stock.depositFacetGuidOf(alice.getPayout());
   if (!seatB || !alicePayout) throw Error('the books lost the seat or facet');
 
-  const two = restart();
-  const b2 = two.escrows.provideSeat(seatB.escrowGuid, seatB.side);
+  const { zone: zone2, books: two } = restart();
+  const b2: Seat = zone2.mapStore<string, Seat>('kept').get('b');
+  t.is(two.escrows.provideSeat(seatB.escrowGuid, seatB.side), b2);
   t.is(b2.getState(), 'open');
-  const { bob } = startTraders(two);
+  const { bob } = startTraders(zone2, two);
   t.is(await bob.trade(b2), 'settled');
   t.deepEqual(bob.getBalances(), [300n, 7n]);
   const aliceStock = two.kits.stock.accounts.openAccountPurse(alicePayout);
@@ -353,8 +394,8 @@ test('an escrow outlives a restart between the two offers', async t => {
 
 test('a failure between the two payouts loses nothing', async t => {
   const faults: Faults = {};
-  const { books } = makeScenario(t, faults);
-  const { alice, bob } = startTraders(books);
+  const { zone, books } = makeScenario(t, faults);
+  const { alice, bob } = startTraders(zone, books);
   const { a, b } = books.escrows.makeEscrow(
     books.amount('usdc', 300n),
     books.amount('stock', 3n),
@@ -385,8 +426,8 @@ test('a failure between the two payouts loses nothing', async t => {
 
 test('a failed cancel leaves the escrow to settle', async t => {
   const faults: Faults = {};
-  const { books } = makeScenario(t, faults);
-  const { alice, bob } = startTraders(books);
+  const { zone, books } = makeScenario(t, faults);
+  const { alice, bob } = startTraders(zone, books);
   const { a, b } = books.escrows.makeEscrow(
     books.amount('usdc', 300n),
     books.amount('stock', 3n),
@@ -430,8 +471,8 @@ test('a payment or payout of the wrong brand is refused', async t => {
 });
 
 test('of two offers from one side at once, one is taken', async t => {
-  const { books } = makeScenario(t);
-  const { alice, bob } = startTraders(books);
+  const { zone, books } = makeScenario(t);
+  const { alice, bob } = startTraders(zone, books);
   const { a, b } = books.escrows.makeEscrow(
     books.amount('usdc', 300n),
     books.amount('stock', 3n),
@@ -449,8 +490,8 @@ test('of two offers from one side at once, one is taken', async t => {
 });
 
 test('a cancel while an offer awaits its payment wins', async t => {
-  const { books } = makeScenario(t);
-  const { alice, bob } = startTraders(books);
+  const { zone, books } = makeScenario(t);
+  const { alice, bob } = startTraders(zone, books);
   const { a, b } = books.escrows.makeEscrow(
     books.amount('usdc', 300n),
     books.amount('stock', 3n),
@@ -463,8 +504,8 @@ test('a cancel while an offer awaits its payment wins', async t => {
 });
 
 test('either side may cancel, whoever has offered', async t => {
-  const { books } = makeScenario(t);
-  const { alice, bob } = startTraders(books);
+  const { zone, books } = makeScenario(t);
+  const { alice, bob } = startTraders(zone, books);
   const amounts = [books.amount('usdc', 300n), books.amount('stock', 3n)];
 
   const nobody = books.escrows.makeEscrow(amounts[0], amounts[1]);
@@ -482,8 +523,8 @@ test('either side may cancel, whoever has offered', async t => {
 });
 
 test('escrows conserve each commodity', async t => {
-  const { books } = makeScenario(t);
-  const { alice, bob } = startTraders(books);
+  const { zone, books } = makeScenario(t);
+  const { alice, bob } = startTraders(zone, books);
   const traders = [alice, bob];
   const make = () =>
     books.escrows.makeEscrow(
@@ -522,7 +563,7 @@ test('a seat is only a or b', t => {
 test('an escrow with a foreign brand makes no holdings', t => {
   const { books, countAccounts } = makeScenario(t);
   const before = countAccounts();
-  const foreign = freeze({ brand: freeze({}) as Brand<'nat'>, value: 3n });
+  const foreign = harden({ brand: harden({}) as Brand<'nat'>, value: 3n });
   t.throws(
     () => books.escrows.makeEscrow(books.amount('usdc', 300n), foreign),
     { message: 'not a brand of these books' },
@@ -532,8 +573,8 @@ test('an escrow with a foreign brand makes no holdings', t => {
 
 test('an offer whose row update fails keeps its payment live', async t => {
   const faults: Faults = {};
-  const { books } = makeScenario(t, faults);
-  const { alice, bob } = startTraders(books);
+  const { zone, books } = makeScenario(t, faults);
+  const { alice, bob } = startTraders(zone, books);
   const { a } = books.escrows.makeEscrow(
     books.amount('usdc', 300n),
     books.amount('stock', 3n),
@@ -552,8 +593,8 @@ test('an offer whose row update fails keeps its payment live', async t => {
 
 test('resume settles an escrow whose settle failed', async t => {
   const faults: Faults = {};
-  const { books } = makeScenario(t, faults);
-  const { alice, bob } = startTraders(books);
+  const { zone, books } = makeScenario(t, faults);
+  const { alice, bob } = startTraders(zone, books);
   const { a, b } = books.escrows.makeEscrow(
     books.amount('usdc', 300n),
     books.amount('stock', 3n),
