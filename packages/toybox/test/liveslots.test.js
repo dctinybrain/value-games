@@ -1,6 +1,7 @@
 /** @file A vat's liveslots on its own: durable kinds, read from a vatstore written by earlier code. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Far } from '@endo/far';
 import { makeLiveslots } from '../src/vat/liveslots.js';
 import { makeMemoryVatstore as makeKv } from './memory-vatstore.js';
 
@@ -161,4 +162,20 @@ test('a presence keeps the interface its sender alleged', () => {
     slots: ['o-1'],
   });
   assert.equal(String(counter), '[object Alleged: Counter]');
+});
+
+test("a store answers no for an object it doesn't know, and doesn't export it", () => {
+  const { zone, slotToVal } = zoneOn(makeKv());
+  const store = zone.mapStore('known');
+  const known = zone.exo('Known', undefined, {});
+  store.init(known, 1);
+  const stranger = Far('Stranger', {});
+  assert.equal(store.has(known), true);
+  assert.equal(store.has(stranger), false);
+  assert.equal(store.has(harden({})), false);
+  assert.throws(
+    () => slotToVal('o+e1'),
+    /gone/,
+    'the stranger stays unexported',
+  );
 });

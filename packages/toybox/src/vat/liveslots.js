@@ -223,6 +223,19 @@ export const makeLiveslots = ({ send, kv }) => {
   /** @param {string} json @returns {any} whatever was stored */
   const storeUnserialize = json => store.fromCapData(JSON.parse(json));
 
+  /**
+   * What a stored key's vref would be, without exporting `val`: an object
+   * this vat hasn't seen, or exported only for now, can't be a key.
+   *
+   * @param {unknown} val
+   * @returns {Vref | undefined}
+   */
+  const keySlotOf = val => {
+    if (Object(val) !== val) return undefined;
+    const vref = vrefOf.get(/** @type {object} an object, as checked */ (val));
+    return vref?.startsWith('o+e') ? undefined : vref;
+  };
+
   const zone =
     kv &&
     makeZone({
@@ -230,6 +243,7 @@ export const makeLiveslots = ({ send, kv }) => {
       kinds,
       revive,
       storeSlot,
+      keySlotOf,
       slotToVal,
       storeSerialize,
       storeUnserialize,
@@ -275,6 +289,7 @@ export const makeLiveslots = ({ send, kv }) => {
  * @param {Map<string, Kind>} p.kinds
  * @param {(vref: Vref) => object} p.revive
  * @param {(val: any) => string} p.storeSlot
+ * @param {(val: unknown) => Vref | undefined} p.keySlotOf a key's vref, if it could be one; exports nothing
  * @param {(vref: Vref) => any} p.slotToVal
  * @param {(val: any) => string} p.storeSerialize
  * @param {(json: string) => any} p.storeUnserialize
@@ -285,6 +300,7 @@ const makeZone = ({
   kinds,
   revive,
   storeSlot,
+  keySlotOf,
   slotToVal,
   storeSerialize,
   storeUnserialize,
@@ -295,6 +311,17 @@ const makeZone = ({
     if (typeof key === 'number') return `n${key}`;
     if (passStyleOf(key) === 'remotable') return `r${storeSlot(key)}`;
     throw Error('keys are strings, numbers, or durable remotables');
+  };
+  /**
+   * A key as `encodeKey` would have it, or `undefined` for what can't be
+   * one: an object the vat doesn't know is no key, and isn't exported to
+   * ask. @param {unknown} key @returns {string | undefined}
+   */
+  const encodeKnownKey = key => {
+    if (typeof key === 'string' || typeof key === 'number')
+      return encodeKey(key);
+    const vref = keySlotOf(key);
+    return vref && `r${vref}`;
   };
   /** @param {string} enc @returns {unknown} */
   const decodeKey = enc =>
@@ -332,7 +359,11 @@ const makeZone = ({
   const queries = {
     /** @param {unknown} key */
     has(key) {
-      return kv.get(at(this.state.id, key)) !== undefined;
+      const enc = encodeKnownKey(key);
+      return (
+        enc !== undefined &&
+        kv.get(`store.${this.state.id}.${enc}`) !== undefined
+      );
     },
     /** @param {unknown} key */
     get(key) {

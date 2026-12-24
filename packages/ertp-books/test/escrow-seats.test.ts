@@ -6,6 +6,7 @@
 
 import test, { type ExecutionContext } from 'ava';
 import Database from 'better-sqlite3';
+import { Far } from '@endo/far';
 import { makeLiveslots } from '@vattr/toybox/src/vat/liveslots.js';
 import { makeMemoryVatstore } from '@vattr/toybox/test/memory-vatstore.js';
 import type { MapStore, Zone } from '@vattr/toybox/src/types.js';
@@ -558,6 +559,12 @@ test('a seat is only a or b', t => {
   t.throws(() => books.escrows.provideSeat(seat.escrowGuid, 'c' as Side), {
     message: 'no side c',
   });
+});
+
+test('describeSeat answers no for a stranger', t => {
+  const { books } = makeScenario(t);
+  t.is(books.escrows.describeSeat(Far('Stranger', {})), undefined);
+  t.is(books.escrows.describeSeat(harden({})), undefined);
 });
 
 test('an escrow with a foreign brand makes no holdings', t => {

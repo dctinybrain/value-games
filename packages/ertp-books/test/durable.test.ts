@@ -5,6 +5,7 @@
  */
 
 import test from 'ava';
+import { Far } from '@endo/far';
 import Database from 'better-sqlite3';
 import { makeLiveslots } from '@vattr/toybox/src/vat/liveslots.js';
 import { makeHeapZone } from '@vattr/toybox/src/vat/heap-zone.js';
@@ -161,6 +162,42 @@ test('an account has one purse, across opens and restarts', t => {
   t.is(purseGuidOf(opened), accountGuid);
   for (let i = 0; i < 100; i += 1) accounts.openAccountPurse(accountGuid);
   t.is(countKeys(), before, 'opening it again stores nothing new');
+});
+
+test("the kit answers no for objects it never made, and doesn't export them", async t => {
+  const { db, close } = makeLedger();
+  t.teardown(close);
+  const send = () => Promise.reject(Error('no kernel here'));
+  const { zone, slotToVal } = makeLiveslots({ send, kv: makeMemoryVatstore() });
+  if (!zone) throw Error('liveslots made no zone');
+  const kit = createIssuerKit(
+    harden({
+      db,
+      commodity: harden({ namespace: 'COMMODITY', mnemonic: 'BUCKS' }),
+      makeGuid: mockMakeGuid(),
+      nowMs: makeTestClock(),
+      zone,
+    }),
+  );
+  const { purseGuidOf, depositFacetGuidOf } = openIssuerKit(
+    harden({
+      db,
+      commodityGuid: kit.commodityGuid,
+      makeGuid: mockMakeGuid(),
+      nowMs: makeTestClock(),
+      zone,
+    }),
+  );
+  const stranger = Far('Stranger', {});
+  t.false(await kit.issuer.isLive(stranger as never));
+  t.is((await kit.issuer.getAmountOf(stranger as never)).value, 0n);
+  t.is(purseGuidOf(stranger), undefined);
+  t.is(depositFacetGuidOf(stranger), undefined);
+  t.throws(() => kit.purses.getGuid(stranger), { message: 'unknown purse' });
+  t.throws(() => kit.payments.getCheckNumber(stranger), {
+    message: 'unknown payment',
+  });
+  t.throws(() => slotToVal('o+e1'), { message: /gone/ }, 'none exported');
 });
 
 test('two payments reified from one check can deposit only once', t => {
