@@ -13,7 +13,12 @@ import { join, normalize, isAbsolute, dirname, relative, sep } from 'node:path';
  * @property {typeof import('node:fs/promises').mkdir} mkdir
  * @property {typeof import('node:fs/promises').readdir} readdir
  * @property {typeof import('node:fs/promises').rmdir} rmdir
+ * @property {typeof import('node:fs/promises').realpath} realpath
  */
+
+/** @param {unknown} e */
+const missing = e =>
+  !!e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT';
 
 /** A request the mirror won't do as asked: sending it again won't help. */
 export class Refused extends Error {}
@@ -38,6 +43,34 @@ export const makeTree = (root, fs) => {
     if (rel.split(sep).some(seg => seg.startsWith('.')))
       throw new Refused(`${path}: a hidden name`);
     return join(root, rel);
+  };
+  /** @type {Promise<string> | undefined} */
+  let realRoot;
+  /**
+   * `full`, if what it names, through any symlinks already in the replica,
+   * is under the root: its folder, or (`self`) itself.
+   *
+   * @param {string} full
+   * @param {boolean} [self]
+   */
+  const inside = async (full, self = false) => {
+    realRoot ??= fs.realpath(root);
+    const top = await realRoot;
+    // the nearest folder that exists; mkdir makes the rest within it
+    for (let d = self ? full : dirname(full); ; d = dirname(d)) {
+      let real;
+      try {
+        real = await fs.realpath(d);
+      } catch (e) {
+        if (missing(e) && d !== root && !(self && d === full)) continue;
+        throw e;
+      }
+      if (real !== top && !real.startsWith(top + sep))
+        throw new Refused(
+          `${relative(root, full)}: through a link out of the vault`,
+        );
+      return full;
+    }
   };
   let tmp = 0;
   /**
@@ -80,19 +113,19 @@ export const makeTree = (root, fs) => {
   }
   return {
     /** @param {string} path */
-    read: path => fs.readFile(at(path)),
+    read: async path => fs.readFile(await inside(at(path), true)),
     /** @param {string} path @param {Uint8Array | string} data */
-    write: (path, data) => writeAtomic(at(path), data),
+    write: async (path, data) => writeAtomic(await inside(at(path)), data),
     /** A file, or a folder and all in it. @param {string} path */
     remove: async path => {
-      const full = at(path);
+      const full = await inside(at(path));
       await fs.rm(full, { force: true, recursive: true });
       await prune(dirname(full));
     },
     /** @param {string} from @param {string} to */
     move: async (from, to) => {
-      const src = at(from);
-      const dest = at(to);
+      const src = await inside(at(from));
+      const dest = await inside(at(to));
       await fs.mkdir(dirname(dest), { recursive: true });
       await fs.rename(src, dest);
       await prune(dirname(src));
@@ -111,9 +144,6 @@ export const makeTree = (root, fs) => {
  */
 export const makeMirror = (tree, applyEditPatch, sha256Hex) => {
   const decoder = new TextDecoder('utf-8', { fatal: true });
-  /** @param {unknown} e */
-  const missing = e =>
-    !!e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT';
 
   /** @type {Record<string, (req: any) => Promise<unknown>>} */
   const ops = {

@@ -109,3 +109,27 @@ test('deleting a folder takes all in it; emptied folders go', async () => {
   await mirror.handle({ op: 'rename', from: 'k/d.md', to: 'd.md' });
   assert.deepEqual(await fs.readdir(root), ['d.md']);
 });
+
+test('writes do not follow links out of the vault', async () => {
+  const { parent, root, mirror } = await setup();
+  const out = join(parent, 'out');
+  await fs.mkdir(out);
+  await fs.writeFile(join(out, 'x.md'), 'outside\n');
+  await fs.symlink(out, join(root, 'dir'));
+  await fs.symlink(join(out, 'x.md'), join(root, 'ln.md'));
+  await mirror.handle({ op: 'put', path: 'a.md', text: 'a' });
+  for (const req of [
+    { op: 'put', path: 'dir/y.md', text: 'y' },
+    { op: 'put', path: 'dir/new/y.md', text: 'y' },
+    { op: 'delete', path: 'dir/x.md' },
+    { op: 'rename', from: 'a.md', to: 'dir/a.md' },
+    { op: 'rename', from: 'dir/x.md', to: 'x.md' },
+    { op: 'edit', path: 'ln.md', patch: { ops: [] } },
+  ])
+    await assert.rejects(mirror.handle(req), Refused);
+  assert.deepEqual(await fs.readdir(out), ['x.md']);
+  // a put replaces the link, not what it points to
+  await mirror.handle({ op: 'put', path: 'ln.md', text: 'mine\n' });
+  assert.equal(await fs.readFile(join(out, 'x.md'), 'utf8'), 'outside\n');
+  assert.equal(await fs.readFile(join(root, 'ln.md'), 'utf8'), 'mine\n');
+});
