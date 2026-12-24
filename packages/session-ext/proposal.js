@@ -120,6 +120,16 @@ export const siteName = p => `${new URL(p.site).hostname} (${p.label})`;
 /** One proposal per app endpoint and site: a new one replaces it. @param {Proposal} p */
 export const proposalId = p => `${p.endpoint} ${p.site}`;
 
+/** The host permissions `p` needs, by use. @param {Proposal} p */
+const hostsOf = p => {
+  const site = new URL(p.site);
+  const app = new URL(p.endpoint);
+  return {
+    site: `${site.protocol}//${p.domain === undefined ? site.hostname : `*.${p.domain}`}/*`,
+    app: `${app.protocol}//${app.hostname}/*`,
+  };
+};
+
 /**
  * The host permissions a proposal needs: to read the site's cookies, and
  * to post to the app's endpoint. A pattern names a host, not a port. If
@@ -128,29 +138,30 @@ export const proposalId = p => `${p.endpoint} ${p.site}`;
  *
  * @param {Proposal} p
  */
-export const originsOf = p => {
-  const site = new URL(p.site);
-  const app = new URL(p.endpoint);
-  return [
-    ...new Set([
-      `${site.protocol}//${p.domain === undefined ? site.hostname : `*.${p.domain}`}/*`,
-      `${app.protocol}//${app.hostname}/*`,
-    ]),
-  ];
-};
+export const originsOf = p => [...new Set(Object.values(hostsOf(p)))];
 
 /**
  * What to show before Accept, line by line: what will be read, where it
- * goes, and how it differs from what was accepted for the same site.
+ * goes, which hosts the browser will be asked for (or already grants,
+ * so it won't ask), and how it differs from what was accepted for the
+ * same site.
  *
  * @param {Proposal} p
  * @param {Proposal[]} accepted
+ * @param {string[]} granted those of originsOf(p) the browser already grants
  */
-export const review = (p, accepted) => {
+export const review = (p, accepted, granted = []) => {
+  const hosts = hostsOf(p);
+  /** @param {string} origin */
+  const asked = origin =>
+    granted.includes(origin)
+      ? "already granted, so the browser won't ask"
+      : 'Accept asks the browser';
   const lines = [
     `${siteName(p)}: after you log in, read the cookie${p.cookies.length > 1 ? 's' : ''} ${p.cookies.join(', ')} for ${p.site}`,
     `and send ${p.cookies.length > 1 ? 'them' : 'it'} to ${p.endpoint}`,
-    `Accept asks to read cookies at ${originsOf(p)[0]}`,
+    `read cookies at ${hosts.site}: ${asked(hosts.site)}`,
+    `post to ${hosts.app}: ${asked(hosts.app)}`,
   ];
   const was = accepted.find(a => proposalId(a) === proposalId(p));
   if (was) {

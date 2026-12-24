@@ -97,13 +97,18 @@ $('review').onclick = async () => {
   } finally {
     field.value = '';
   }
+  const p = pending;
+  const granted = [];
+  for (const origin of originsOf(p))
+    if (await chrome.permissions.contains({ origins: [origin] }))
+      granted.push(origin);
   const lines = $('lines');
   lines.replaceChildren(
-    ...review(pending, await accepted()).map(textContent =>
+    ...review(p, await accepted(), granted).map(textContent =>
       Object.assign(document.createElement('li'), { textContent }),
     ),
   );
-  lines.prepend(await proposalIcon(document, crypto.subtle, pending));
+  lines.prepend(await proposalIcon(document, crypto.subtle, p));
   $('proposed').hidden = false;
   say("the picture should match the one beside the link on the app's page");
 };

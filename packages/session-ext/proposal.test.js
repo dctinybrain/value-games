@@ -122,12 +122,17 @@ test('the review says what is read and where it goes, and what a replacement add
   assert.deepEqual(review(p, []), [
     'www.example (Example): after you log in, read the cookies sid, csrf for https://www.example/',
     'and send them to http://127.0.0.1:8788/api/session',
-    'Accept asks to read cookies at https://www.example/*',
+    'read cookies at https://www.example/*: Accept asks the browser',
+    'post to http://127.0.0.1/*: Accept asks the browser',
   ]);
   assert.equal(
     review({ ...p, domain: 'example' }, [])[2],
-    'Accept asks to read cookies at https://*.example/*',
+    'read cookies at https://*.example/*: Accept asks the browser',
   );
+  assert.deepEqual(review(p, [], ['http://127.0.0.1/*']).slice(2), [
+    'read cookies at https://www.example/*: Accept asks the browser',
+    "post to http://127.0.0.1/*: already granted, so the browser won't ask",
+  ]);
   const one = { ...p, cookies: ['sid'] };
   assert.deepEqual(
     review(p, [one]).at(-1),
