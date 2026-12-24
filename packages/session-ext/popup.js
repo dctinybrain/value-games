@@ -4,6 +4,7 @@
  */
 import { proposalIcon } from './hashicon.js';
 import {
+  answer,
   cookiesFor,
   refusal,
   report,
@@ -42,7 +43,7 @@ const send = async (
   });
   return {
     status: res.status,
-    body: await res.json().catch(() => ({ error: 'not JSON' })),
+    body: answer(await res.json().catch(() => undefined)),
   };
 };
 
@@ -65,8 +66,7 @@ const sendIt = async (/** @type {Proposal} */ p) => {
 
 /** @type {Proposal[]} */
 const proposals = (await chrome.storage.local.get('proposals')).proposals ?? [];
-if (proposals.length === 0)
-  say('no proposals yet: paste one in Proposals', true);
+if (proposals.length === 0) say('no proposals yet: paste one in Proposals');
 for (const p of proposals) {
   const li = document.createElement('li');
   const button = Object.assign(document.createElement('button'), {

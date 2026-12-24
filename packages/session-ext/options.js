@@ -7,6 +7,7 @@
 import { proposalIcon } from './hashicon.js';
 import {
   accepting,
+  answer,
   originsFreed,
   originsOf,
   parseProposal,
@@ -75,7 +76,7 @@ const revokeAtApp = async (/** @type {Proposal} */ p) => {
     return report(
       p,
       res.status,
-      await res.json().catch(() => ({ error: 'not JSON' })),
+      answer(await res.json().catch(() => undefined)),
     );
   } catch (err) {
     return `${p.label}: dropped here, but the app wasn't told (${err instanceof Error ? err.message : err}); revoke it on the app's page`;
@@ -105,9 +106,8 @@ $('review').onclick = async () => {
     $('proposed').hidden = true;
     say(err instanceof Error ? err.message : String(err), true);
     return;
-  } finally {
-    field.value = '';
   }
+  field.value = '';
   const p = pending;
   const granted = [];
   for (const origin of originsOf(p))

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   accepting,
+  answer,
   cookiesFor,
   originsFreed,
   originsOf,
@@ -216,4 +217,9 @@ test("reports the app's summary, or why it failed", () => {
     report(p, 403, { ok: false, error: 'not an open session key' }),
     'Example: failed (HTTP 403): not an open session key',
   );
+  for (const body of [null, undefined, 3, ['x']])
+    assert.equal(
+      report(p, 200, answer(body)),
+      'Example: failed (HTTP 200): not a JSON object',
+    );
 });

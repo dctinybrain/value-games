@@ -278,6 +278,18 @@ export const revokeRequest = p => ({
 });
 
 /**
+ * An app's JSON answer, as report takes it: a record, or else an error
+ * saying it wasn't one.
+ *
+ * @param {unknown} value
+ * @returns {{ ok?: boolean, summary?: string, stored?: boolean, error?: string }}
+ */
+export const answer = value =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? value
+    : { error: 'not a JSON object' };
+
+/**
  * A one-line report of what the app answered.
  *
  * @param {Proposal} p
