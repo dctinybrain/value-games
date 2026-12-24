@@ -20,7 +20,7 @@
  * | error | `["error", name, message]`, with `cause` and `errors` as props |
  * | tagged `Date`, `URL`, `Headers` | `["date", ms]`, `["url", href]`, `["headers", pairs]` |
  * | tagged `Int16Array` etc., of a byteArray | `["bytes", base64, "Int16Array"]` |
- * | tagged `Request`, `Response`, `Blob` | `["request", url, init]`, `["response", body, init]`, `["blob", type, content]` |
+ * | tagged `Request`, `Response` | `["request", url, init]`, `["response", body, init]` |
  * | tagged `Error`, for an error with other props | `["error", name, message, null, props]` |
  * | any other tagged | `{"#tag": tag, "payload": payload}` |
  * | symbol | `{"#symbol": name}`, its passable name |
@@ -30,6 +30,25 @@
  * if Cap'n Web's deserializer would drop it (`toString`, `toJSON`, and
  * the rest of `Object.prototype`'s). A stack is not sent, and a received
  * one is dropped, as marshal does.
+ *
+ * A tagged goes in Cap'n Web's own form only if it comes back as the same
+ * tagged: if Cap'n Web, deserializing that form and serializing what it
+ * got, writes it again, and it doesn't decode as some other passable (a
+ * tagged `Error` named `TypeError` with only a `cause` would come back a
+ * real TypeError). Else it goes as `{"#tag"}`: a tagged `Date` of 1.5, a
+ * `URL` of `"nope"`, a `Blob` (Cap'n Web wants a stream for its content).
+ * A `["blob", type, content]` from a Cap'n Web peer decodes as a tagged
+ * `Blob` all the same.
+ *
+ * The decoder takes one encoding of each passable: the encoder's. It
+ * refuses a `{"#tag"}` that has Cap'n Web's own form, a special value
+ * other than as Cap'n Web writes it (`["date", 1.5]`, `["nan", 0]`,
+ * `["bigint", "007"]`), and a needless or missing `!`. Two exceptions: a
+ * stack, which it drops; and a special value with a reference in it, which
+ * Cap'n Web can't write back without a session.
+ *
+ * Cap'n Web's far side has limits of its own: a bigint of at most 16384
+ * digits, and nesting at most 256 deep.
  *
  * Decoding follows the builder pattern of "Safe Serialization Under
  * Mutual Suspicion": a recognizer walks the encoding and calls a
@@ -41,6 +60,7 @@
  * @see https://github.com/cloudflare/capnweb/blob/main/protocol.md
  * @see http://www.erights.org/data/serial/jhu-paper/modeling.html
  */
+import { deserialize, serialize } from 'capnweb';
 import { encodeBase64 } from '@endo/base64';
 import { Fail, q } from '@endo/errors';
 import {
@@ -57,8 +77,15 @@ import {
  * @import { CapnwebBuilder, CapnwebExpr, JsonValue, PassableBuilder, SessionBuilder } from './capnweb-expr.js';
  */
 
-const { entries, fromEntries, getOwnPropertyNames, hasOwn, is, prototype } =
-  Object;
+const {
+  defineProperty,
+  entries,
+  fromEntries,
+  getOwnPropertyNames,
+  hasOwn,
+  is,
+  prototype,
+} = Object;
 const { isArray } = Array;
 const { stringify } = JSON;
 
@@ -84,9 +111,47 @@ const EVALUATED = harden(['body', 'signal']);
 /** Names Cap'n Web's deserializer drops from an object. @param {string} name */
 const dropped = name => name in prototype || name === 'toJSON';
 
-/** @param {string} name */
-const escapeName = name =>
+/**
+ * A record's name as it goes over Cap'n Web: with `!` in front if it
+ * starts with `!` or `#`, or if Cap'n Web would drop it.
+ *
+ * @param {string} name
+ */
+export const escapeName = name =>
   /^[!#]/.test(name) || dropped(name) ? `!${name}` : name;
+
+/**
+ * Whether Cap'n Web, deserializing `e` and serializing what it got,
+ * writes `e` again: whether `e` is a special value as Cap'n Web writes it,
+ * and stays the same on the far side.
+ *
+ * @param {CapnwebExpr} e
+ */
+const keptByCapnweb = e => {
+  const text = stringify(e);
+  try {
+    return serialize(deserialize(text)) === text;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Whether an error of this name and these props is a passable error;
+ * else it's a tagged `Error`. Pass-style allows `errors` on any error, and
+ * an AggregateError always has them.
+ *
+ * @param {string} name
+ * @param {string[]} props
+ */
+const isPassableError = (name, props) => {
+  const Ctor = getErrorConstructor(name);
+  return (
+    Ctor !== undefined &&
+    props.every(n => n === 'cause' || n === 'errors') &&
+    (Ctor !== AggregateError || props.includes('errors'))
+  );
+};
 
 /** base64, without the padding Cap'n Web leaves off. @param {ArrayBuffer} buffer */
 const base64Of = buffer =>
@@ -128,6 +193,87 @@ const jsonOf = p => {
 };
 
 /**
+ * A tagged's payload in Cap'n Web's own form, by its tag, if its payload
+ * has that form's shape; whether it comes back the same is
+ * {@link nativeOf}'s to say.
+ *
+ * @param {string} tag
+ * @param {Passable} payload
+ * @param {(p: Passable) => CapnwebExpr} encode
+ * @returns {CapnwebExpr | undefined}
+ */
+const nativeShapeOf = (tag, payload, encode) => {
+  const rec = recordOf(payload);
+  /** @param {string} skip */
+  const init = skip =>
+    fromEntries(
+      getOwnPropertyNames(rec)
+        .filter(n => n !== skip)
+        .map(n => {
+          const v = /** @type {Record<string, Passable>} */ (rec)[n];
+          return [n, EVALUATED.includes(n) ? encode(v) : jsonOf(v)];
+        }),
+    );
+  switch (tag) {
+    case 'Date':
+      if (typeof payload !== 'number') return undefined;
+      if (Number.isNaN(payload)) return ['date', null];
+      return Number.isFinite(payload) ? ['date', payload] : undefined;
+    case 'URL':
+      return typeof payload === 'string' ? ['url', payload] : undefined;
+    case 'Headers':
+      return passStyleOf(payload) === 'copyArray'
+        ? ['headers', jsonOf(payload)]
+        : undefined;
+    case 'Request':
+      return rec && typeof rec.url === 'string'
+        ? ['request', rec.url, init('url')]
+        : undefined;
+    case 'Response':
+      return rec && hasOwn(rec, 'body')
+        ? ['response', encode(rec.body), init('body')]
+        : undefined;
+    case 'Error': {
+      if (!rec || typeof rec.name !== 'string') return undefined;
+      if (typeof rec.message !== 'string') return undefined;
+      const names = getOwnPropertyNames(rec).filter(
+        n => n !== 'name' && n !== 'message',
+      );
+      if (isPassableError(rec.name, names)) return undefined;
+      const head = ['error', rec.name, rec.message];
+      return names.length
+        ? [...head, null, fromEntries(names.map(n => [n, encode(rec[n])]))]
+        : head;
+    }
+    default:
+      return CONTAINERS.includes(tag) && passStyleOf(payload) === 'byteArray'
+        ? ['bytes', base64Of(/** @type {ArrayBuffer} */ (payload)), tag]
+        : undefined;
+  }
+};
+
+/**
+ * A tagged in Cap'n Web's own form, if it has one that comes back as the
+ * same tagged; else `undefined`, and it goes as `{"#tag"}`.
+ *
+ * @param {string} tag
+ * @param {Passable} payload
+ * @returns {CapnwebExpr | undefined}
+ */
+const nativeOf = (tag, payload) => {
+  /** @type {CapnwebExpr | undefined} */
+  let expr;
+  try {
+    // with no session: a payload with a reference in it has no native form
+    // that comes back the same, so encodePlain refuses it
+    expr = nativeShapeOf(tag, payload, encodePlain);
+  } catch {
+    return undefined;
+  }
+  return expr !== undefined && keptByCapnweb(expr) ? expr : undefined;
+};
+
+/**
  * @typedef {object} EncodeToCapnwebOptions
  * @property {(r: RemotableObject) => CapnwebExpr} [encodeRemotable] typically `["export", id]` for one of ours, `["import", id]` for one of the peer's, `["readable", id]` for a stream
  * @property {(p: Promise<unknown>) => CapnwebExpr} [encodePromise] typically `["promise", id]`
@@ -144,85 +290,6 @@ export const makeEncodeToCapnweb = ({
   encodeRemotable = r => Fail`no way to encode remotable ${r}`,
   encodePromise = p => Fail`no way to encode promise ${p}`,
 } = {}) => {
-  /**
-   * @param {Record<string, Passable>} record
-   * @param {string[]} [skip]
-   * @param {(name: string, value: Passable) => CapnwebExpr} [each]
-   */
-  const encodeEntries = (record, skip = [], each = (_n, v) => encode(v)) =>
-    fromEntries(
-      getOwnPropertyNames(record)
-        .filter(n => !skip.includes(n))
-        .map(n => [n, each(n, record[n])]),
-    );
-
-  /** @param {string} name @param {Passable} value */
-  const initPart = (name, value) =>
-    EVALUATED.includes(name) ? encode(value) : jsonOf(value);
-
-  /**
-   * A tagged as one of Cap'n Web's own types, if its tag and payload say
-   * it is one.
-   *
-   * @param {string} tag
-   * @param {Passable} payload
-   * @returns {CapnwebExpr | undefined}
-   */
-  const native = (tag, payload) => {
-    switch (tag) {
-      case 'Date':
-        return typeof payload === 'number'
-          ? ['date', Number.isNaN(payload) ? null : payload]
-          : undefined;
-      case 'URL':
-        return typeof payload === 'string' ? ['url', payload] : undefined;
-      case 'Headers':
-        return passStyleOf(payload) === 'copyArray'
-          ? ['headers', jsonOf(payload)]
-          : undefined;
-      case 'Request': {
-        const rec = recordOf(payload);
-        return rec && typeof rec.url === 'string'
-          ? ['request', rec.url, encodeEntries(rec, ['url'], initPart)]
-          : undefined;
-      }
-      case 'Response': {
-        const rec = recordOf(payload);
-        return rec && hasOwn(rec, 'body')
-          ? [
-              'response',
-              encode(rec.body),
-              encodeEntries(rec, ['body'], initPart),
-            ]
-          : undefined;
-      }
-      case 'Blob': {
-        const rec = recordOf(payload);
-        return rec && typeof rec.type === 'string'
-          ? ['blob', rec.type, encode(rec.content)]
-          : undefined;
-      }
-      case 'Error': {
-        const rec = recordOf(payload);
-        return rec &&
-          typeof rec.name === 'string' &&
-          typeof rec.message === 'string'
-          ? [
-              'error',
-              rec.name,
-              rec.message,
-              null,
-              encodeEntries(rec, ['name', 'message']),
-            ]
-          : undefined;
-      }
-      default:
-        return CONTAINERS.includes(tag) && passStyleOf(payload) === 'byteArray'
-          ? ['bytes', base64Of(/** @type {ArrayBuffer} */ (payload)), tag]
-          : undefined;
-    }
-  };
-
   /**
    * @param {Passable} passable
    * @returns {CapnwebExpr}
@@ -262,7 +329,7 @@ export const makeEncodeToCapnweb = ({
         const tagged = /** @type {CopyTagged} */ (passable);
         const tag = getTag(tagged);
         return (
-          native(tag, tagged.payload) ?? {
+          nativeOf(tag, tagged.payload) ?? {
             '#tag': tag,
             payload: encode(tagged.payload),
           }
@@ -294,6 +361,9 @@ export const makeEncodeToCapnweb = ({
   };
   return harden(encode);
 };
+
+/** An encoder with no session: it refuses references. */
+const encodePlain = makeEncodeToCapnweb();
 
 /**
  * Decode `expr` by way of `P`: every kind of Cap'n Web expression has a
@@ -486,21 +556,17 @@ export const asCapnwebBuilder = P => {
         ['type', str(type)],
         ['content', content],
       ]),
-    makeError: (name, message, _stack, props) => {
-      const Ctor = getErrorConstructor(name);
-      const standard =
-        Ctor !== undefined &&
-        props.every(
-          ([n]) => n === 'cause' || (n === 'errors' && Ctor === AggregateError),
-        );
-      return standard
+    makeError: (name, message, _stack, props) =>
+      isPassableError(
+        name,
+        props.map(([n]) => n),
+      )
         ? P.makeError(name, message, props)
         : taggedRecord('Error', [
             ['name', str(name)],
             ['message', str(message)],
             ...props,
-          ]);
-    },
+          ]),
   });
 };
 
@@ -537,20 +603,27 @@ export const makePassableBuilder = session => {
     makeError: (name, message, props) => {
       const Ctor =
         getErrorConstructor(name) ?? Fail`not a passable error: ${q(name)}`;
-      const { cause, errors } = fromEntries(props);
-      const options = props.some(([n]) => n === 'cause') ? { cause } : {};
-      return harden(
+      const own = fromEntries(props);
+      const options = hasOwn(own, 'cause') ? { cause: own.cause } : {};
+      const errors = /** @type {Passable[] | undefined} */ (own.errors);
+      const err =
         Ctor === AggregateError
-          ? new AggregateError(
-              /** @type {Passable[]} */ (errors ?? []),
-              message,
-              options,
-            )
+          ? new AggregateError(errors ?? [], message, options)
           : new /** @type {ErrorConstructor} one of the standard ones */ (Ctor)(
               message,
               options,
-            ),
-      );
+            );
+      if (Ctor !== AggregateError && hasOwn(own, 'errors'))
+        defineProperty(err, 'errors', {
+          value: errors,
+          writable: true,
+          configurable: true,
+        });
+      harden(err);
+      // an error alone passes even with a malformed cause or errors; in a
+      // copyArray it must be well formed
+      passStyleOf(harden([err]));
+      return err;
     },
   });
 };

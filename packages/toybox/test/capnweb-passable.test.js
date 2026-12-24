@@ -18,6 +18,7 @@ import {
  * @import { CapnwebExpr } from '../src/capnweb-expr.js'
  */
 
+const { isArray } = Array;
 const encode = makeEncodeToCapnweb();
 const P = asCapnwebBuilder(makePassableBuilder({}));
 /** @param {CapnwebExpr} expr */
@@ -141,6 +142,132 @@ for (const [label, value, tag, checkPayload] of NATIVE) {
     assert.deepEqual(encode(back), theirs);
   });
 }
+
+/**
+ * Payloads for each tag with a form of Cap'n Web's own, edge cases
+ * included: some of them come back the same from Cap'n Web, and some
+ * don't.
+ *
+ * @type {[string, Passable[]][]}
+ */
+const NATIVE_PAYLOADS = [
+  ['Date', [0, 86400000, NaN, -0, 1.5, 1e20, Infinity, -Infinity, 8.64e15]],
+  ['URL', ['https://example.com/a?b', 'http://a/', 'HTTP://A', 'nope', '']],
+  [
+    'Headers',
+    [
+      [],
+      [['accept', 'text/plain']],
+      [['X-A', '1']],
+      [
+        ['b', '1'],
+        ['a', '2'],
+      ],
+      [
+        ['a', '1'],
+        ['a', '2'],
+      ],
+      [['a', ' 1 ']],
+      [[1n]],
+      [['bad name', '1']],
+      ['nope'],
+      'nope',
+    ],
+  ],
+  [
+    'Request',
+    [
+      { url: 'https://example.com/' },
+      { url: 'https://example.com/', redirect: 'manual' },
+      { url: 'https://example.com/', method: 'POST' },
+      { url: 'https://example.com/', method: 'post' },
+      { url: 'https://example.com/', method: undefined },
+      { url: 'https://example.com/', method: 'POST', body: 'x' },
+      { url: 'https://example.com/', headers: [['x-a', '1']] },
+      { url: 'https://example.com/', headers: [['X-A', '1']] },
+      { url: 'relative' },
+      { url: 'https://example.com/', toString: 'x' },
+      { url: 1 },
+    ],
+  ],
+  [
+    'Response',
+    [
+      { body: null },
+      { body: null, status: 204, headers: [['x-a', '1']] },
+      { body: null, status: 999 },
+      { body: null, status: 200 },
+      { body: 'text' },
+      { body: null, headers: [[1n, '1']] },
+      { status: 204 },
+    ],
+  ],
+  [
+    'Blob',
+    [
+      { type: 'text/plain', content: 'x' },
+      { type: 'text/plain', content: 'x', extra: 1 },
+      { type: 'text/plain' },
+    ],
+  ],
+  [
+    'Error',
+    [
+      { name: 'TypeError', message: 'm', code: 'E' },
+      { name: 'Foo', message: 'm', code: 'E' },
+      { name: 'TypeError', message: 'm' },
+      { name: 'Foo', message: 'm' },
+      { name: 'TypeError', message: 'm', cause: 'why' },
+      { name: 'Error', message: 'm', errors: [] },
+      { name: 'AggregateError', message: 'm' },
+      { name: 'AggregateError', message: 'm', code: 1 },
+      { name: 'Error', message: 'm', toString: 'x' },
+      { name: 'Error', message: 'm', stack: 's', code: 1 },
+      { name: 'Error', message: 'm', name2: 1, cause: 'why' },
+      { name: 'Error', message: 1, code: 1 },
+    ],
+  ],
+];
+
+for (const [tag, payloads] of NATIVE_PAYLOADS) {
+  test(`a tagged ${tag}: native only if Cap'n Web keeps it; either way, back as itself`, () => {
+    for (const payload of payloads) {
+      const tagged = makeTagged(tag, harden(payload));
+      const text = wire(tagged);
+      const expr = JSON.parse(text);
+      assertSame(decode(expr), tagged);
+      if (isArray(expr)) {
+        assert.equal(serialize(deserialize(text)), text, `kept: ${text}`);
+      } else {
+        assert.equal(expr['#tag'], tag, text);
+      }
+    }
+  });
+}
+
+test('an error and a tagged Error never encode alike', () => {
+  const tagged = makeTagged(
+    'Error',
+    harden({ name: 'TypeError', message: 'm', cause: harden(Error('why')) }),
+  );
+  assert.equal(passStyleOf(decode(encode(tagged))), 'tagged');
+
+  const err = new TypeError('m');
+  Object.defineProperty(err, 'errors', { value: harden([Error('e')]) });
+  harden(err);
+  assert.equal(passStyleOf(err), 'error');
+  const back = /** @type {Error & { errors: Error[] }} */ (decode(encode(err)));
+  assert.equal(passStyleOf(back), 'error');
+  assert.ok(back instanceof TypeError);
+  assert.equal(back.errors[0].message, 'e');
+});
+
+test("a cause that isn't an error is refused, not made a malformed error", () => {
+  assert.throws(
+    () => decode(['error', 'TypeError', 'm', null, { cause: 'why' }]),
+    /Error expected/,
+  );
+});
 
 test("a Far object is unsupported by Cap'n Web, but the encoder's to export", () => {
   const counter = Far('Counter', { incr: () => 1 });
