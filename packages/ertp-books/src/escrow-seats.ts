@@ -81,6 +81,8 @@ const ensureEscrowTable = (db: SqlDatabase) =>
  *   `AccountPurse`s, whose payments `types.ts` types only as `object`.
  * @param accountOfDepositFacet - the account behind a deposit facet of the
  *   given commodity; throws otherwise
+ * @returns the escrows, for the host only: `provideSeat` gives any seat
+ *   of any escrow, so a party should get only its own seat
  */
 export const makeEscrows = ({
   db,
