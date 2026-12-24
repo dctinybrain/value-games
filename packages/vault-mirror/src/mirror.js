@@ -46,7 +46,9 @@ export const makeTree = (root, fs) => {
       throw new Refused(`${path}: a hidden name`);
     // with config, objects/ and refs/ beside it, git takes the folder for
     // a bare repository
-    if (segs.at(-1) === 'HEAD') throw new Refused(`${path}: git's name`);
+    // HEAD/ too, and head, for disks that ignore case
+    if (segs.filter(Boolean).at(-1)?.toLowerCase() === 'head')
+      throw new Refused(`${path}: git's name`);
     return join(root, rel);
   };
   /** @type {Promise<string> | undefined} */

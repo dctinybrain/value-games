@@ -66,6 +66,9 @@ test('paths stay in the vault, and out of .git', async () => {
   const hidden = [
     'notes/HEAD',
     'HEAD',
+    'notes/HEAD/',
+    'notes/head',
+    'Head',
     'notes/.git/config',
     'a/.obsidian/x',
     '.env',
@@ -81,7 +84,7 @@ test('paths stay in the vault, and out of .git', async () => {
     mirror.handle({ op: 'rename', from: 'a.md', to: 'n/.git/HEAD' }),
   );
   await assert.rejects(
-    mirror.handle({ op: 'rename', from: 'a.md', to: 'notes/HEAD' }),
+    mirror.handle({ op: 'rename', from: 'a.md', to: 'notes/HEAD/' }),
     Refused,
   );
   await fs.rm(join(root, 'a.md'));
