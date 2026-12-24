@@ -200,6 +200,24 @@ export const originsFreed = (dropped, remaining) => {
 };
 
 /**
+ * The host permissions to give up when `dropped` goes, in two steps:
+ * `before` telling the app, the hosts whose cookies it read; `after`,
+ * the app's host, without which the revoke would go out under CORS,
+ * whose preflight the app doesn't answer.
+ *
+ * @param {Proposal} dropped
+ * @param {Proposal[]} remaining
+ */
+export const dropSteps = (dropped, remaining) => {
+  const freed = originsFreed(dropped, remaining);
+  const { app } = hostsOf(dropped);
+  return {
+    before: freed.filter(o => o !== app),
+    after: freed.filter(o => o === app),
+  };
+};
+
+/**
  * What accepting `p` changes: the proposals to keep; the hosts only the
  * proposal it replaces needed, to give up; and that proposal, if its
  * door (another key) is to be closed.

@@ -12,7 +12,7 @@ The extension keeps only the accepted proposals, in `chrome.storage.local`, whic
 
 ## Take it back
 
-Click **Drop** beside the proposal in the Proposals page. The extension gives up the hosts no other proposal needs, then tells the app to close its door; the app also deletes the session it stored. Revoking on the app's page does the same at the app's end.
+Click **Drop** beside the proposal in the Proposals page. The extension gives up access to the site, then tells the app to close its door, then gives up access to the app; it keeps any host another proposal still needs. The app also deletes the session it stored. Revoking on the app's page does the same at the app's end.
 
 If the app can't be reached, the extension says so, and the app still holds the session: log out of the site, which ends that session for whoever holds it.
 

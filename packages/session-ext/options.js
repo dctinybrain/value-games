@@ -8,7 +8,7 @@ import { proposalIcon } from './hashicon.js';
 import {
   accepting,
   answer,
-  originsFreed,
+  dropSteps,
   originsOf,
   parseProposal,
   proposalId,
@@ -83,18 +83,20 @@ const revokeAtApp = async (/** @type {Proposal} */ p) => {
   }
 };
 
-/** forget `p`, give up the hosts nothing else needs, then tell the app to close its door */
+/** forget `p`, give up the site's hosts, tell the app to close its door, then give up the app's host, each if nothing else needs it */
 const dropIt = async (/** @type {Proposal} */ p) => {
   const remaining = (await accepted()).filter(
     a => proposalId(a) !== proposalId(p),
   );
   await keep(remaining);
-  const freed = originsFreed(p, remaining);
-  // before the app answers, which may take long or never come
-  if (freed.length) await chrome.permissions.remove({ origins: freed });
+  const { before, after } = dropSteps(p, remaining);
+  // the site's cookies go before the app answers, which may take long or never come
+  if (before.length) await chrome.permissions.remove({ origins: before });
   await show();
   say(`${p.label}: dropped; telling the app…`);
-  say(await revokeAtApp(p));
+  const told = await revokeAtApp(p);
+  if (after.length) await chrome.permissions.remove({ origins: after });
+  say(told);
 };
 
 $('review').onclick = async () => {

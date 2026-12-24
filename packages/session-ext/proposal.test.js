@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   accepting,
   answer,
+  dropSteps,
   cookiesFor,
   originsFreed,
   originsOf,
@@ -155,6 +156,25 @@ test('one proposal per endpoint and site; dropping one frees only the hosts no o
     'https://www.example/*',
     'http://127.0.0.1/*',
   ]);
+});
+
+test("dropping gives up the site's hosts before telling the app, and the app's host after", () => {
+  const other = { ...p, site: 'https://other.example/', key: 'k'.repeat(32) };
+  assert.deepEqual(dropSteps(p, []), {
+    before: ['https://www.example/*'],
+    after: ['http://127.0.0.1/*'],
+  });
+  assert.deepEqual(dropSteps(p, [other]), {
+    before: ['https://www.example/*'],
+    after: [],
+  });
+  const same = parseProposal(
+    `https://www.example/api/session#key=${KEY}&site=https%3A%2F%2Fwww.example%2F&label=E&cookie=sid`,
+  );
+  assert.deepEqual(dropSteps(same, []), {
+    before: [],
+    after: ['https://www.example/*'],
+  });
 });
 
 test('a replacement gives up the hosts only the old proposal needed, and closes its door', () => {
