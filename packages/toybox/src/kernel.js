@@ -611,7 +611,13 @@ export const makeKernelClass = ({ makeDevices }) =>
       /** @type {(vref: Vref, method: string, capdata: CapData) => Promise<CapData>} */
       const send = (vref, method, capdata) =>
         this.#send(clist, vref, method, capdata);
-      const stubs = makeCapnwebStubs(send);
+      const stubs = makeCapnwebStubs(
+        send,
+        // the Kernel is workerd's to construct, so randomness enters here,
+        // for nonces a client can't guess
+        // eslint-disable-next-line no-restricted-properties
+        () => crypto.randomUUID(),
+      );
       return newWorkersRpcResponse(
         request,
         new KernelSession({

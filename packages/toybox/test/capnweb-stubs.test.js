@@ -6,7 +6,7 @@ import { RpcTarget, newMessagePortRpcSession } from 'capnweb';
 import { makeMarshal } from '@endo/marshal';
 import { Far, getTag, makeTagged, passStyleOf } from '@endo/pass-style';
 import { makeCopySet } from '@endo/patterns';
-import { makeCapnwebStubs } from '../src/capnweb-stubs.js';
+import { REVEAL, makeCapnwebStubs } from '../src/capnweb-stubs.js';
 
 /**
  * @import { CopyTagged, Passable } from '@endo/pass-style';
@@ -42,6 +42,12 @@ const makeFakeKernel = objects => {
     return toCapData(harden(await target[method](...args)));
   };
   return { send, byVref };
+};
+
+/** Nonces a test can guess: n1, n2, .... */
+const counter = () => {
+  let n = 0;
+  return () => `n${(n += 1)}`;
 };
 
 /**
@@ -82,7 +88,7 @@ test("a plain Cap'n Web client calls a kernel object, with passables both ways",
       set: () => makeCopySet(['a', 'b']),
     },
   });
-  const client = connect(t, makeCapnwebStubs(kernel.send));
+  const client = connect(t, makeCapnwebStubs(kernel.send, counter()));
   const obj = client.stub('o-1');
 
   const when = new Date(0);
@@ -114,7 +120,7 @@ test("a kernel object comes back as itself, and the client's own is refused", as
     'o-1': { take: x => (seen.push(x), 'ok') },
     'o-2': { name: () => 'two' },
   });
-  const client = connect(t, makeCapnwebStubs(kernel.send));
+  const client = connect(t, makeCapnwebStubs(kernel.send, counter()));
   const one = client.stub('o-1');
   const two = client.stub('o-2');
 
@@ -138,7 +144,28 @@ test('a kernel object in an answer is a stub the client can call', async t => {
     'o-1': { other: () => /** @type {any} */ (kernel.byVref.get('o-2')) },
     'o-2': { name: () => 'two' },
   });
-  const client = connect(t, makeCapnwebStubs(kernel.send));
+  const client = connect(t, makeCapnwebStubs(kernel.send, counter()));
   const other = await client.stub('o-1').other();
   assert.equal(await other.name(), 'two');
+});
+
+test("a nonce recorded ahead of time doesn't pass the client's own object as a kernel stub", async t => {
+  /** @type {Passable[]} */
+  const seen = [];
+  const kernel = makeFakeKernel({
+    'o-1': { take: x => (seen.push(x), 'ok') },
+  });
+  const client = connect(t, makeCapnwebStubs(kernel.send, counter()));
+  const one = client.stub('o-1');
+
+  for (const nonce of ['n1', 'n2', 'n3']) await one[REVEAL](nonce);
+  class Mine extends RpcTarget {}
+  await assert.rejects(
+    async () => one.take(new Mine()),
+    /a session exports nothing/,
+  );
+  assert.deepEqual(seen, []);
+
+  assert.equal(await one.take(one), 'ok', 'a later reveal still works');
+  assert.equal(seen[0], kernel.byVref.get('o-1'));
 });

@@ -11,9 +11,14 @@
  * Cap'n Web gives a stub of ours that comes back as an argument as a new
  * stub, not our target, and offers no way to ask which target it stands
  * for. So each target answers one more method, {@link REVEAL}, which
- * records its vref under a nonce in a table only this module reads; a
- * stub that records nothing is not ours. A client may call it too, but
- * can only reveal what it already holds.
+ * records its vref under the nonce of a reveal the session has pending,
+ * once; a stub that records nothing is not ours. Nonces are unguessable,
+ * so a client can't record one ahead of time. A client's own object does
+ * see the nonce, and could hand it to a kernel stub it holds; then it
+ * passes as that stub, which is no more than passing the stub itself.
+ *
+ * A reveal waits on a client's object as long as it takes: only the
+ * client is kept waiting, and it can end the wait by disconnecting.
  */
 import { RpcPromise, RpcStub, RpcTarget } from 'capnweb';
 import { encodeBase64 } from '@endo/base64';
@@ -37,7 +42,10 @@ import {
 const { fromEntries, getOwnPropertyNames, getPrototypeOf } = Object;
 const { isArray } = Array;
 
-/** The method a target answers to say which vref it stands for. */
+/**
+ * The method a target answers to say which vref it stands for: a vat
+ * method of this name can't be called by way of a stub.
+ */
 export const REVEAL = '__toyboxReveal';
 
 /** Prototypes of the typed arrays Cap'n Web marks by name. */
@@ -72,8 +80,9 @@ const bytesOf = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
  * Stubs for one session's vrefs.
  *
  * @param {(vref: Vref, method: string, capdata: CapData) => Promise<CapData>} send the session's send, in its vrefs
+ * @param {() => string} makeNonce a fresh, unguessable string each time
  */
-export const makeCapnwebStubs = send => {
+export const makeCapnwebStubs = (send, makeNonce) => {
   /** @type {Map<Vref, RemotableObject>} */
   const standIns = new Map();
   /** @type {WeakMap<object, Vref>} */
@@ -94,9 +103,8 @@ export const makeCapnwebStubs = send => {
     { serializeBodyFormat: 'smallcaps', errorTagging: 'off' },
   );
 
-  /** @type {Map<number, Vref>} */
-  const revealed = new Map();
-  let nonces = 0;
+  /** @type {Map<string, Vref | undefined>} by nonce, each pending reveal's vref, once one is recorded */
+  const pending = new Map();
 
   /** @type {Map<Vref, RpcTarget>} */
   const stubs = new Map();
@@ -113,8 +121,11 @@ export const makeCapnwebStubs = send => {
         get: (_t, name) => {
           if (typeof name !== 'string' || name === 'then') return undefined;
           if (name === REVEAL)
-            return (/** @type {number} */ nonce) =>
-              void revealed.set(nonce, vref);
+            return (/** @type {unknown} */ nonce) => {
+              if (typeof nonce !== 'string') return;
+              if (pending.has(nonce) && pending.get(nonce) === undefined)
+                pending.set(nonce, vref);
+            };
           return async (/** @type {unknown[]} */ ...args) => {
             const passable = await passableOf(args);
             const answer = await send(vref, name, marshal.toCapData(passable));
@@ -133,16 +144,25 @@ export const makeCapnwebStubs = send => {
    * @param {RpcStub<any>} stub
    */
   const reveal = async stub => {
-    const nonce = (nonces += 1);
+    const nonce = makeNonce();
+    !pending.has(nonce) || Fail`a nonce again: ${q(nonce)}`;
+    pending.set(nonce, undefined);
     /** @type {unknown} */
     let refused;
-    await /** @type {any} a stub's methods are what its target answers */ (stub)
-      [REVEAL](nonce)
-      .catch((/** @type {unknown} */ err) => {
-        refused = err;
-      });
-    const vref = revealed.get(nonce);
-    revealed.delete(nonce);
+    /** @type {Vref | undefined} */
+    let vref;
+    try {
+      await /** @type {any} a stub's methods are what its target answers */ (
+        stub
+      )
+        [REVEAL](nonce)
+        .catch((/** @type {unknown} */ err) => {
+          refused = err;
+        });
+    } finally {
+      vref = pending.get(nonce);
+      pending.delete(nonce);
+    }
     if (vref) return vref;
     throw makeError(
       X`a session exports nothing: that stub isn't the kernel's`,
