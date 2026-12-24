@@ -18,6 +18,8 @@ const TEXT = new Set(['md', 'txt', 'canvas', 'json', 'css', 'js', 'csv']);
 const DEBOUNCE_MS = 1500;
 const RETRY_MS = 10_000;
 const RETRY_MAX_MS = 5 * 60_000;
+/** times a delete or rename may get a 5xx before it's dropped */
+const TRIES = 5;
 
 /** @param {TFile} f */
 const isText = f => TEXT.has(f.extension);
@@ -55,6 +57,10 @@ export default class VaultMirror extends Plugin {
    * @type {Record<string, unknown>[]}
    */
   backlog = [];
+  /** paths a rename in the backlog will fill, so a resync leaves them be */
+  get renamedTo() {
+    return this.backlog.flatMap(r => (r.op === 'rename' ? [String(r.to)] : []));
+  }
   /** saves of the settings and backlog, in order; never left rejected */
   saving = Promise.resolve();
   /** whether the last request failed to reach the mirror */
@@ -177,11 +183,22 @@ export default class VaultMirror extends Plugin {
   /** Send the backlog, in order; drop what the mirror refuses, keep the rest. */
   async flush() {
     while (this.backlog.length) {
+      const item = this.backlog[0];
+      const { tries = 0, ...req } = item;
       try {
-        await this.post(this.backlog[0]);
+        await this.post(req);
       } catch (e) {
-        if (!(e instanceof Refused)) throw e;
-        console.warn('vault-mirror: refused; dropping', this.backlog[0], e);
+        if (e instanceof NotNow && Number(tries) + 1 < TRIES) {
+          item.tries = Number(tries) + 1;
+          this.save();
+          throw e;
+        }
+        if (e instanceof NotNow)
+          new Notice(
+            `vault-mirror: gave up on ${req.op} ${req.path ?? req.from} after ${TRIES} tries: ${e.message}`,
+          );
+        else if (!(e instanceof Refused)) throw e;
+        console.warn('vault-mirror: dropping', req, e);
       }
       this.backlog.shift();
       this.save();
@@ -349,7 +366,16 @@ export default class VaultMirror extends Plugin {
   /** One resync; whether it ended clean. */
   async syncOnce() {
     try {
-      await this.run(() => this.flush());
+      /** @type {unknown} */
+      let again;
+      try {
+        await this.run(() => this.flush());
+      } catch (e) {
+        // one item the mirror can't take now holds up the rest of the
+        // backlog, not the files
+        if (!(e instanceof NotNow)) throw e;
+        again = e;
+      }
       /** @type {Record<string, string>} */
       const theirs = await this.run(() => this.post({ op: 'manifest' }));
       const { vault } = this.app;
@@ -372,9 +398,12 @@ export default class VaultMirror extends Plugin {
         new Notice(`vault-mirror: sending ${todo.length} files…`);
       /** @type {string[]} */
       const refused = [];
-      /** @type {unknown} */
-      let again;
+      const held = this.renamedTo;
       for (const f of todo) {
+        // the mirror gets these by a rename still to go; a put now would
+        // be clobbered by it
+        if (held.some(p => f.path === p || f.path.startsWith(`${p}/`)))
+          continue;
         this.sent.delete(f.path);
         try {
           await this.run(() => this.send(f));

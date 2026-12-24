@@ -314,3 +314,46 @@ test('a wrong key says so once, and waits for a new URL', async () => {
   assert.equal(vault.app.data.url, 'http://mirror.example/#k');
   plugin.onunload();
 });
+
+test('a delete the mirror always fails holds up nothing for long, across restarts', async () => {
+  const root = join(dir, 'vault9');
+  await fs.mkdir(root);
+  fake.answerWith(makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex));
+  const vault = fake.makeApp({ 'a.md': 'a\n', 'b.md': 'b\n', 'd.md': 'd\n' });
+  const first = new VaultMirror(vault.app);
+  first.retryMs = first.delay = 50;
+  await first.onload();
+  /** @param {string} p */
+  const there = p => fs.readFile(join(root, p), 'utf8').catch(() => undefined);
+  await until(async () => (await there('d.md')) === 'd\n');
+
+  fake.requests.length = 0;
+  fake.replyWith(req =>
+    req.op === 'delete' ? { status: 500, text: '{"error":"EIO"}' } : undefined,
+  );
+  vault.remove('a.md');
+  vault.rename('b.md', 'c.md');
+  await fs.rm(join(root, 'd.md'));
+  // the resync gets past the stuck delete to the files
+  first.retryNow();
+  await until(async () => (await there('d.md')) === 'd\n');
+  await until(() => Number(vault.app.data.backlog?.[0]?.tries) >= 2);
+  assert.equal(await there('c.md'), undefined, 'the rename waits its turn');
+  first.onunload();
+  vault.forget();
+
+  const second = new VaultMirror(vault.app);
+  second.retryMs = second.delay = 50;
+  await second.onload();
+  await until(() => !second.backlog.length);
+  await until(async () => (await there('c.md')) === 'b\n');
+  assert.equal(await there('b.md'), undefined);
+  assert.equal(await there('a.md'), 'a\n');
+  assert.ok(
+    fake.notices.some(n => /gave up on delete a.md after 5 tries/.test(n)),
+  );
+  // and the requests that failed were counted, not resent forever
+  assert.equal(fake.requests.filter(r => r.op === 'delete').length, 5);
+  fake.replyWith(() => undefined);
+  second.onunload();
+});

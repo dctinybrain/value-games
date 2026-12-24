@@ -102,6 +102,9 @@ const STUCK = new Set([
   'ENOTEMPTY',
   'EEXIST',
   'ENAMETOOLONG',
+  'EACCES',
+  'EPERM',
+  'EROFS',
 ]);
 /** @param {unknown} e */
 const codeOf = e =>
