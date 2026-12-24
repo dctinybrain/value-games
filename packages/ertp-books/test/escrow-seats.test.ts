@@ -106,7 +106,25 @@ const openBooks = ({
   const issuers = { usdc: kits.usdc.kit.issuer, stock: kits.stock.kit.issuer };
   const amount = (kind: Kind, value: bigint): NatAmount =>
     freeze({ brand: kits[kind].kit.brand, value });
-  return { kits, escrows, issuers, amount };
+  /** what all the escrows' holdings of `kind` add up to */
+  const held = (kind: Kind) => {
+    const rows = db
+      .prepare<[], { commodity: Guid; holding: Guid }>(
+        `SELECT a_commodity AS commodity, a_holding AS holding FROM books_escrows
+         UNION ALL
+         SELECT b_commodity, b_holding FROM books_escrows`,
+      )
+      .all();
+    let total = 0n;
+    for (const { commodity, holding } of rows) {
+      if (commodity !== commodities[kind]) continue;
+      total += kits[kind].accounts
+        .openAccountPurse(holding)
+        .getCurrentAmount().value;
+    }
+    return total;
+  };
+  return { kits, escrows, issuers, amount, held };
 };
 type Books = ReturnType<typeof openBooks>;
 type Issuers = Books['issuers'];
@@ -193,15 +211,38 @@ const makeTrader = (
   });
 };
 
-const startTraders = ({ kits, issuers }: Books) => {
-  const mint = (kind: Kind, value: bigint) =>
+const mintFor =
+  ({ kits }: Books) =>
+  (kind: Kind, value: bigint) =>
     kits[kind].kit.mint.mintPayment(
       freeze({ brand: kits[kind].kit.brand, value }),
     );
+
+const startTraders = (books: Books) => {
+  const mint = mintFor(books);
+  const { issuers } = books;
   return {
     alice: makeTrader('usdc', issuers, mint('usdc', 1000n)),
     bob: makeTrader('stock', issuers, mint('stock', 10n)),
   };
+};
+type Trader = ReturnType<typeof makeTrader>;
+
+/** Neither commodity is made or lost: the traders' and the escrows' add up to what was minted. */
+const assertConserved = (
+  t: ExecutionContext,
+  books: Books,
+  traders: Trader[],
+) => {
+  const sums = [0n, 0n];
+  for (const trader of traders) {
+    trader.getBalances().forEach((v, i) => (sums[i] += v));
+  }
+  t.deepEqual(
+    [sums[0] + books.held('usdc'), sums[1] + books.held('stock')],
+    [1000n, 10n],
+    'conserved',
+  );
 };
 
 test('escrow swaps USDC for stock', async t => {
@@ -347,4 +388,105 @@ test('a failed cancel leaves the escrow to settle', async t => {
   t.is(await bob.trade(b), 'settled');
   t.deepEqual(alice.getBalances(), [700n, 3n]);
   t.deepEqual(bob.getBalances(), [300n, 7n]);
+});
+
+test('a payment or payout of the wrong brand is refused', async t => {
+  const { books } = makeScenario(t);
+  const mint = mintFor(books);
+  const { a } = books.escrows.makeEscrow(
+    books.amount('usdc', 300n),
+    books.amount('stock', 3n),
+  );
+  const usdc = books.issuers.usdc.makeEmptyPurse();
+  const stock = books.issuers.stock.makeEmptyPurse();
+  const wrongPayment = mint('stock', 300n);
+  await t.throwsAsync(() =>
+    a.offer(wrongPayment, usdc.getDepositFacet(), stock.getDepositFacet()),
+  );
+  t.true(await books.issuers.stock.isLive(wrongPayment as never));
+  const payment = mint('usdc', 300n);
+  await t.throwsAsync(
+    () => a.offer(payment, usdc.getDepositFacet(), usdc.getDepositFacet()),
+    { message: 'not a deposit facet of that brand' },
+  );
+  t.true(await books.issuers.usdc.isLive(payment as never));
+  t.is(a.getState(), 'open');
+  t.is(books.held('usdc') + books.held('stock'), 0n);
+});
+
+test('of two offers from one side at once, one is taken', async t => {
+  const { books } = makeScenario(t);
+  const { alice, bob } = startTraders(books);
+  const { a, b } = books.escrows.makeEscrow(
+    books.amount('usdc', 300n),
+    books.amount('stock', 3n),
+  );
+  const results = await Promise.allSettled([alice.trade(a), alice.trade(a)]);
+  t.deepEqual(
+    results.map(r => (r.status === 'fulfilled' ? r.value : r.reason.message)),
+    ['open', 'already offered'],
+  );
+  t.deepEqual(alice.getBalances(), [700n, 0n]);
+  assertConserved(t, books, [alice, bob]);
+  t.is(await bob.trade(b), 'settled');
+  t.deepEqual(alice.getBalances(), [700n, 3n]);
+  assertConserved(t, books, [alice, bob]);
+});
+
+test('a cancel while an offer awaits its payment wins', async t => {
+  const { books } = makeScenario(t);
+  const { alice, bob } = startTraders(books);
+  const { a, b } = books.escrows.makeEscrow(
+    books.amount('usdc', 300n),
+    books.amount('stock', 3n),
+  );
+  const offered = alice.trade(a);
+  t.is(b.cancel(), 'cancelled');
+  await t.throwsAsync(() => offered, { message: 'escrow cancelled' });
+  t.deepEqual(alice.getBalances(), [1000n, 0n]);
+  assertConserved(t, books, [alice, bob]);
+});
+
+test('either side may cancel, whoever has offered', async t => {
+  const { books } = makeScenario(t);
+  const { alice, bob } = startTraders(books);
+  const amounts = [books.amount('usdc', 300n), books.amount('stock', 3n)];
+
+  const nobody = books.escrows.makeEscrow(amounts[0], amounts[1]);
+  t.is(nobody.b.cancel(), 'cancelled');
+  assertConserved(t, books, [alice, bob]);
+
+  const onlyAlice = books.escrows.makeEscrow(amounts[0], amounts[1]);
+  await alice.trade(onlyAlice.a);
+  t.deepEqual(alice.getBalances(), [700n, 0n]);
+  assertConserved(t, books, [alice, bob]);
+  t.is(onlyAlice.b.cancel(), 'cancelled');
+  t.deepEqual(alice.getBalances(), [1000n, 0n]);
+  t.deepEqual(bob.getBalances(), [0n, 10n]);
+  assertConserved(t, books, [alice, bob]);
+});
+
+test('escrows conserve each commodity', async t => {
+  const { books } = makeScenario(t);
+  const { alice, bob } = startTraders(books);
+  const traders = [alice, bob];
+  const make = () =>
+    books.escrows.makeEscrow(
+      books.amount('usdc', 300n),
+      books.amount('stock', 3n),
+    );
+  const settled = make();
+  const cancelled = make();
+  const pending = make();
+  await alice.trade(settled.a);
+  await bob.trade(cancelled.b);
+  await alice.trade(pending.a);
+  assertConserved(t, books, traders);
+  await t.throwsAsync(() => bob.trade(settled.b, 1n));
+  await bob.trade(settled.b);
+  cancelled.a.cancel();
+  assertConserved(t, books, traders);
+  t.deepEqual(alice.getBalances(), [400n, 3n]);
+  t.deepEqual(bob.getBalances(), [300n, 7n]);
+  t.is(books.held('usdc'), 300n);
 });
