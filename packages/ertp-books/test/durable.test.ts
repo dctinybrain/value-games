@@ -18,8 +18,10 @@ import {
   createIssuerKit,
   initGnuCashSchema,
   openIssuerKit,
+  openIssuerKits,
   wrapBetterSqlite3Database,
 } from '../src/index.js';
+import { createCommodityRow } from '../src/db-helpers.js';
 import { mockMakeGuid } from '../src/guids.js';
 import { makeTestClock } from './mock-io.js';
 
@@ -222,6 +224,57 @@ test("the kit answers no for objects it never made, and doesn't export them", as
     message: 'unknown payment',
   });
   t.throws(() => slotToVal('o+e1'), { message: /gone/ }, 'none exported');
+});
+
+test('openIssuerKits opens every commodity the books made, and no other', t => {
+  const { db, close } = makeLedger();
+  t.teardown(close);
+  const kv = makeMemoryVatstore();
+  const makeGuid = mockMakeGuid();
+  const nowMs = makeTestClock();
+
+  const made: Guid[] = [];
+  {
+    const zone = startVat(kv);
+    const kept: MapStore<string, Purse<'nat'>> = zone.mapStore('kept');
+    for (const mnemonic of ['BUCKS', 'CREDITS']) {
+      const kit = createIssuerKit(
+        harden({
+          db,
+          commodity: harden({ namespace: 'COMMODITY', mnemonic }),
+          makeGuid,
+          nowMs,
+          zone: zone.subZone('books'),
+        }),
+      );
+      made.push(kit.commodityGuid);
+      const purse = kit.issuer.makeEmptyPurse();
+      purse.deposit(
+        kit.mint.mintPayment(harden({ brand: kit.brand, value: 4n })),
+      );
+      kept.init(mnemonic, purse);
+    }
+  }
+  const foreign = makeGuid();
+  createCommodityRow({
+    db,
+    guid: foreign,
+    commodity: harden({ namespace: 'CURRENCY', mnemonic: 'USD' }),
+  });
+  const countAccounts = () =>
+    db.prepare<[], { n: number }>('SELECT count(*) AS n FROM accounts').get()
+      ?.n;
+  const accountsBefore = countAccounts();
+
+  const zone = startVat(kv);
+  const kits = openIssuerKits(
+    harden({ db, makeGuid, nowMs, zone: zone.subZone('books') }),
+  );
+  t.deepEqual([...kits.keys()].sort(), [...made].sort());
+  t.is(countAccounts(), accountsBefore, 'nothing made for USD');
+  const kept: MapStore<string, Purse<'nat'>> = zone.mapStore('kept');
+  t.is(kept.get('BUCKS').getCurrentAmount().value, 4n);
+  t.is(kept.get('CREDITS').getCurrentAmount().value, 4n);
 });
 
 test('two payments reified from one check can deposit only once', t => {

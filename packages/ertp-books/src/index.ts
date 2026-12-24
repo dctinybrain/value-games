@@ -98,6 +98,10 @@ type HoldRecord = {
   checkNumber: string;
 };
 
+/** the account that holds a commodity's payments; the books made the commodity if it's there */
+const balanceAccountGuidOf = (commodityGuid: Guid) =>
+  makeDeterministicGuid(`ertp-books-balance:${commodityGuid}`);
+
 /**
  * The issuer kit of one commodity, its kinds defined in the commodity's own
  * sub-zone of `zone`.
@@ -134,9 +138,7 @@ const makeIssuerKitForCommodity = ({
   const makeAmount = (value: bigint) => harden({ brand, value: Nat(value) });
   const getAllegedName = () => getCommodityAllegedName(db, commodityGuid);
   const commodityLabel = getAllegedName();
-  const balanceAccountGuid = makeDeterministicGuid(
-    `ertp-books-balance:${commodityGuid}`,
-  );
+  const balanceAccountGuid = balanceAccountGuidOf(commodityGuid);
   /** Whether `payment`'s hold is still in the holding account, not yet deposited or burned. */
   const isLive = (payment: object) => {
     if (!holds.has(payment)) return false;
@@ -438,4 +440,30 @@ export const openIssuerKit = (
     unsealer,
   });
   return harden(opened);
+};
+
+/**
+ * Open the issuer kit of every commodity these books made, as a host must
+ * on start before anything kept in `zone` is used: until its commodity's
+ * kit is opened, a kept purse or payment has no methods, and a message
+ * to it throws. Commodities the books didn't make are left alone.
+ *
+ * @returns each kit, by commodity guid
+ */
+export const openIssuerKits = (
+  config: Omit<OpenIssuerConfig, 'commodityGuid'>,
+): Map<Guid, IssuerKitForCommodity> => {
+  const { db } = config;
+  const rows = db
+    .prepare<[], { guid: Guid }>('SELECT guid FROM commodities ORDER BY guid')
+    .all();
+  const madeHere = db.prepare<[Guid], { guid: Guid }>(
+    'SELECT guid FROM accounts WHERE guid = ?',
+  );
+  const kits = new Map<Guid, IssuerKitForCommodity>();
+  for (const { guid } of rows) {
+    if (!madeHere.get(balanceAccountGuidOf(guid))) continue;
+    kits.set(guid, openIssuerKit(harden({ ...config, commodityGuid: guid })));
+  }
+  return kits;
 };

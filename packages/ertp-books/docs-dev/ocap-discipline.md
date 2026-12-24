@@ -84,7 +84,7 @@ const kit = createIssuerKit({
 });
 ```
 
-A purse is a kind whose durable state is its account guid; a payment's hold (transaction and split guids) is in a store keyed by the payment. Balances stay in the GnuCash ledger. In a durable zone, a purse or payment kept by reference is the same object after a restart, once `openIssuerKit` has defined the commodity's kinds again. A payment is live while its holding split is unreconciled, so two payments reified from one check can't both deposit.
+A purse is a kind whose durable state is its account guid; a payment's hold (transaction and split guids) is in a store keyed by the payment. Balances stay in the GnuCash ledger. In a durable zone, a purse or payment kept by reference is the same object after a restart, once `openIssuerKit` has defined the commodity's kinds again; a host calls `openIssuerKits` on start to define every commodity's. A payment is live while its holding split is unreconciled, so two payments reified from one check can't both deposit.
 
 The kinds are @endo/exo objects, so ertp-books runs under SES `lockdown()`, as its tests do.
 

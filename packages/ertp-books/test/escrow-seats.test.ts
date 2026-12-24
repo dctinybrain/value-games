@@ -15,13 +15,13 @@ import {
   createIssuerKit,
   initGnuCashSchema,
   makeEscrows,
-  openIssuerKit,
+  openIssuerKits,
   type Side,
   type SqlDatabase,
 } from '../src/index.js';
 import { mockMakeGuid } from '../src/guids.js';
 import { wrapBetterSqlite3Database } from '../src/sqlite-shim.js';
-import type { Guid, IssuerKitForCommodity } from '../src/types.js';
+import type { Guid } from '../src/types.js';
 import { makeTestClock } from './mock-io.js';
 
 type Kind = 'usdc' | 'stock';
@@ -66,19 +66,13 @@ const openBooks = ({
 }) => {
   // the kits and the escrows each get a zone no other code holds
   const booksZone = zone.subZone('books');
-  const kitsByGuid = new Map<Guid, IssuerKitForCommodity>();
+  // every kit, before anything kept is used
+  const kitsByGuid = openIssuerKits(
+    harden({ db, makeGuid, nowMs, zone: booksZone }),
+  );
   const provideKit = (commodityGuid: Guid) => {
-    let kit = kitsByGuid.get(commodityGuid);
-    if (!kit) {
-      kit = openIssuerKit({
-        db,
-        commodityGuid,
-        makeGuid,
-        nowMs,
-        zone: booksZone,
-      });
-      kitsByGuid.set(commodityGuid, kit);
-    }
+    const kit = kitsByGuid.get(commodityGuid);
+    if (!kit) throw Error('not a commodity of these books');
     return kit;
   };
   const kits = {
