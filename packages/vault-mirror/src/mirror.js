@@ -7,7 +7,7 @@ import { join, normalize, isAbsolute, dirname, relative, sep } from 'node:path';
 /**
  * @typedef {object} FsPowers
  * @property {typeof import('node:fs/promises').readFile} readFile
- * @property {typeof import('node:fs/promises').writeFile} writeFile
+ * @property {typeof import('node:fs/promises').open} open
  * @property {typeof import('node:fs/promises').rename} rename
  * @property {typeof import('node:fs/promises').rm} rm
  * @property {typeof import('node:fs/promises').mkdir} mkdir
@@ -74,8 +74,8 @@ export const makeTree = (root, fs) => {
   };
   let tmp = 0;
   /**
-   * Write beside `full`, under a dot name the manifest skips, then rename;
-   * on failure, remove what was written.
+   * Write beside `full`, under a dot name the manifest skips, flush it to
+   * disk, then rename; on failure, remove what was written.
    *
    * @param {string} full
    * @param {Uint8Array | string} data
@@ -85,7 +85,13 @@ export const makeTree = (root, fs) => {
     tmp += 1;
     const t = join(dirname(full), `.vault-mirror-${process.pid}-${tmp}`);
     try {
-      await fs.writeFile(t, data, { flag: 'wx' });
+      const h = await fs.open(t, 'wx');
+      try {
+        await h.writeFile(data);
+        await h.sync();
+      } finally {
+        await h.close();
+      }
       await fs.rename(t, full);
     } catch (e) {
       await fs.rm(t, { force: true });
