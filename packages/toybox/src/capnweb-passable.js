@@ -417,6 +417,9 @@ export const makeEncodeToCapnweb = ({
         };
       case 'error': {
         const err = /** @type {Error & { errors?: Passable[] }} */ (passable);
+        // as the decoder checks: an error alone passes even with a
+        // malformed cause or errors; in a copyArray it must be well formed
+        passStyleOf(harden([err]));
         /** @type {Record<string, CapnwebExpr>} */
         const props = {};
         if (hasOwn(err, 'cause'))

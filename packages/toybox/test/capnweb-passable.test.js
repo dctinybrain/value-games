@@ -267,6 +267,10 @@ test("a cause that isn't an error is refused, not made a malformed error", () =>
     () => decode(['error', 'TypeError', 'm', null, { cause: 'why' }]),
     /Error expected/,
   );
+  assert.throws(
+    () => encode(harden(Error('m', { cause: 'why' }))),
+    /Error expected/,
+  );
 });
 
 test("a Far object is unsupported by Cap'n Web, but the encoder's to export", () => {
