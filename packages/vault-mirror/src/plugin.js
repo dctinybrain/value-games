@@ -380,7 +380,11 @@ export default class VaultMirror extends Plugin {
       const theirs = await this.run(() => this.post({ op: 'manifest' }));
       const { vault } = this.app;
       const todo = [];
-      for (const f of vault.getFiles()) {
+      const files = vault.getFiles();
+      // left by a delete or rename the mirror never took; reported, not removed
+      const ours = new Set(files.map(f => f.path));
+      const extra = Object.keys(theirs).filter(p => !ours.has(p));
+      for (const f of files) {
         let text, hash;
         if (isText(f)) {
           text = await this.local(f, g => vault.read(g));
@@ -419,10 +423,16 @@ export default class VaultMirror extends Plugin {
       this.failing = false;
       this.delay = this.retryMs;
       const sent = todo.length - refused.length;
+      /** @param {string[]} paths */
+      const some = paths =>
+        paths.slice(0, 3).join(', ') + (paths.length > 3 ? ', …' : '');
       new Notice(
-        refused.length
-          ? `vault-mirror: sent ${sent} file(s); the mirror refused ${refused.length}: ${refused.slice(0, 3).join(', ')}`
-          : `vault-mirror: in sync; sent ${sent} file(s)`,
+        (refused.length
+          ? `vault-mirror: sent ${sent} file(s); the mirror refused ${refused.length}: ${some(refused)}`
+          : `vault-mirror: in sync; sent ${sent} file(s)`) +
+          (extra.length
+            ? `; the mirror also has ${extra.length} file(s) the vault lacks: ${some(extra)}`
+            : ''),
       );
       return true;
     } catch (e) {

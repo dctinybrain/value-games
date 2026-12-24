@@ -352,6 +352,12 @@ test('a delete the mirror always fails holds up nothing for long, across restart
   assert.ok(
     fake.notices.some(n => /gave up on delete a.md after 5 tries/.test(n)),
   );
+  // the mirror keeps a.md, and says so
+  await until(() =>
+    /in sync; .*the mirror also has 1 file\(s\) the vault lacks: a\.md$/.test(
+      String(fake.notices.at(-1)),
+    ),
+  );
   // and the requests that failed were counted, not resent forever
   assert.equal(fake.requests.filter(r => r.op === 'delete').length, 5);
   fake.replyWith(() => undefined);
