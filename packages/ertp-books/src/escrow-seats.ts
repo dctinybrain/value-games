@@ -211,7 +211,8 @@ export const makeEscrows = ({
        * the deposit facets and the payment are checked at run time.
        *
        * If the offer is taken but settling then fails, the offer stands
-       * and this throws; the escrow stays open, and a cancel refunds both.
+       * and this throws; the escrow stays open until the host's `resume`
+       * settles it or a cancel refunds both.
        */
       offer: async (
         payment: Payment<'nat'>,
@@ -325,5 +326,36 @@ export const makeEscrows = ({
     return freeze({ ...id, commodityGuid: commodity });
   };
 
-  return { makeEscrow, provideSeat, describeSeat };
+  /**
+   * Settle every open escrow that both sides have offered to: one whose
+   * settle failed, or whose process stopped between taking the second
+   * offer and settling. Hosts call this on start. Each escrow settles in
+   * a transaction of its own, so calling it again is harmless.
+   *
+   * @returns the escrows it settled
+   * @throws an AggregateError of the escrows it could not settle, after
+   *   trying them all
+   */
+  const resume = () => {
+    const rows = db
+      .prepare<[], { guid: Guid }>(
+        `SELECT guid FROM books_escrows WHERE state = 'open'
+         AND a_refund IS NOT NULL AND b_refund IS NOT NULL`,
+      )
+      .all();
+    const settled: Guid[] = [];
+    const errors: unknown[] = [];
+    for (const { guid } of rows) {
+      try {
+        settle(guid);
+        settled.push(guid);
+      } catch (err) {
+        errors.push(err);
+      }
+    }
+    if (errors.length) throw AggregateError(errors, 'escrows not settled');
+    return settled;
+  };
+
+  return { makeEscrow, provideSeat, describeSeat, resume };
 };

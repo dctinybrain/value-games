@@ -549,3 +549,32 @@ test('an offer whose row update fails keeps its payment live', async t => {
   t.deepEqual(alice.getBalances(), [700n, 0n]);
   assertConserved(t, books, [alice, bob]);
 });
+
+test('resume settles an escrow whose settle failed', async t => {
+  const faults: Faults = {};
+  const { books } = makeScenario(t, faults);
+  const { alice, bob } = startTraders(books);
+  const { a, b } = books.escrows.makeEscrow(
+    books.amount('usdc', 300n),
+    books.amount('stock', 3n),
+  );
+  const seatA = books.escrows.describeSeat(a);
+  await alice.trade(a);
+  faults.onRelease = () => {
+    throw Error('injected');
+  };
+  await t.throwsAsync(() => bob.trade(b), { message: 'injected' });
+  t.throws(() => books.escrows.resume(), {
+    instanceOf: AggregateError,
+    message: 'escrows not settled',
+  });
+  t.is(a.getState(), 'open');
+
+  delete faults.onRelease;
+  t.deepEqual(books.escrows.resume(), [seatA?.escrowGuid]);
+  t.is(a.getState(), 'settled');
+  t.deepEqual(alice.getBalances(), [700n, 3n]);
+  t.deepEqual(bob.getBalances(), [300n, 7n]);
+  assertConserved(t, books, [alice, bob]);
+  t.deepEqual(books.escrows.resume(), [], 'nothing left to settle');
+});
