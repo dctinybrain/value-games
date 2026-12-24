@@ -97,3 +97,15 @@ test('writes land strictly inside the vault, and leave nothing when they fail', 
   assert.deepEqual(await fs.readdir(join(root, 'd')), ['x.md']);
   assert.deepEqual(await fs.readdir(parent), ['vault']);
 });
+
+test('deleting a folder takes all in it; emptied folders go', async () => {
+  const { root, mirror } = await setup();
+  await mirror.handle({ op: 'put', path: 'f/g/a.md', text: 'a' });
+  await mirror.handle({ op: 'put', path: 'f/b.md', text: 'b' });
+  await mirror.handle({ op: 'put', path: 'h/i/c.md', text: 'c' });
+  await mirror.handle({ op: 'put', path: 'k/d.md', text: 'd' });
+  await mirror.handle({ op: 'delete', path: 'f' });
+  await mirror.handle({ op: 'delete', path: 'h/i/c.md' });
+  await mirror.handle({ op: 'rename', from: 'k/d.md', to: 'd.md' });
+  assert.deepEqual(await fs.readdir(root), ['d.md']);
+});

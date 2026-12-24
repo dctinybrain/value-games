@@ -12,6 +12,7 @@ import { join, normalize, isAbsolute, dirname, relative, sep } from 'node:path';
  * @property {typeof import('node:fs/promises').rm} rm
  * @property {typeof import('node:fs/promises').mkdir} mkdir
  * @property {typeof import('node:fs/promises').readdir} readdir
+ * @property {typeof import('node:fs/promises').rmdir} rmdir
  */
 
 /** A request the mirror won't do as asked: sending it again won't help. */
@@ -58,6 +59,16 @@ export const makeTree = (root, fs) => {
       throw e;
     }
   };
+  /** Remove `dir` and its parents up to `root`, while they're empty. @param {string} dir */
+  const prune = async dir => {
+    for (let d = dir; d !== root && d.startsWith(root + sep); d = dirname(d)) {
+      try {
+        await fs.rmdir(d);
+      } catch {
+        return;
+      }
+    }
+  };
   /** @param {string} dir @returns {AsyncGenerator<string>} */
   async function* walk(dir) {
     for (const ent of await fs.readdir(dir, { withFileTypes: true })) {
@@ -72,13 +83,19 @@ export const makeTree = (root, fs) => {
     read: path => fs.readFile(at(path)),
     /** @param {string} path @param {Uint8Array | string} data */
     write: (path, data) => writeAtomic(at(path), data),
-    /** @param {string} path */
-    remove: path => fs.rm(at(path), { force: true }),
+    /** A file, or a folder and all in it. @param {string} path */
+    remove: async path => {
+      const full = at(path);
+      await fs.rm(full, { force: true, recursive: true });
+      await prune(dirname(full));
+    },
     /** @param {string} from @param {string} to */
     move: async (from, to) => {
+      const src = at(from);
       const dest = at(to);
       await fs.mkdir(dirname(dest), { recursive: true });
-      await fs.rename(at(from), dest);
+      await fs.rename(src, dest);
+      await prune(dirname(src));
     },
     list: () => walk(root),
   };

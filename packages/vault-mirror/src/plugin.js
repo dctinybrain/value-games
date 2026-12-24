@@ -89,9 +89,16 @@ export default class VaultMirror extends Plugin {
       this.registerEvent(vault.on('create', changed));
       this.registerEvent(
         vault.on('delete', f => {
-          this.sent.delete(f.path);
-          window.clearTimeout(this.timers.get(f.path));
-          this.timers.delete(f.path);
+          // a file, or a folder and all in it
+          /** @param {string} p */
+          const gone = p => p === f.path || p.startsWith(`${f.path}/`);
+          for (const p of [...this.sent.keys()])
+            if (gone(p)) this.sent.delete(p);
+          for (const [p, t] of [...this.timers])
+            if (gone(p)) {
+              window.clearTimeout(t);
+              this.timers.delete(p);
+            }
           this.later({ op: 'delete', path: f.path });
         }),
       );
