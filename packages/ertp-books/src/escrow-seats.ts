@@ -63,9 +63,12 @@ const ensureEscrowTable = (db: SqlDatabase) =>
  *
  * All state is in `books_escrows`; a seat is a facade over its row, so
  * it can be revived after a restart. Each transition after its last
- * `await` is synchronous, so in a Durable Object its writes commit
- * together.
+ * `await` runs in `transact`, so its writes commit together or not at all.
  *
+ * @param transact - runs `fn` in one database transaction, rolled back
+ *   if it throws; `fn` can't await. On better-sqlite3,
+ *   `fn => db.transaction(fn)()`; in a Durable Object,
+ *   `fn => ctx.storage.transactionSync(fn)`.
  * @param zone - makes the seats
  * @param commodityOfBrand - which of the ledger's commodities a brand
  *   is; throws for a foreign brand
@@ -81,6 +84,7 @@ const ensureEscrowTable = (db: SqlDatabase) =>
  */
 export const makeEscrows = ({
   db,
+  transact,
   zone,
   makeGuid,
   commodityOfBrand,
@@ -91,6 +95,7 @@ export const makeEscrows = ({
   accountOfDepositFacet,
 }: {
   db: SqlDatabase;
+  transact: <T>(fn: () => T) => T;
   zone: Zone;
   makeGuid: () => Guid;
   commodityOfBrand: (brand: Brand<'nat'>) => Guid;
@@ -158,10 +163,14 @@ export const makeEscrows = ({
   const settle = (escrowGuid: Guid) => {
     const a = getSide(escrowGuid, 'a');
     const b = getSide(escrowGuid, 'b');
-    if (!a.payout || !b.payout) throw Error('both sides must offer first');
-    release(a, b.payout);
-    release(b, a.payout);
-    setState(escrowGuid, 'settled');
+    const { payout: toA } = a;
+    const { payout: toB } = b;
+    if (!toA || !toB) throw Error('both sides must offer first');
+    transact(() => {
+      release(a, toB);
+      release(b, toA);
+      setState(escrowGuid, 'settled');
+    });
   };
 
   const provideSeat = (escrowGuid: Guid, side: Side): EscrowSeat => {
@@ -184,6 +193,9 @@ export const makeEscrows = ({
        *
        * A remote caller can pass anything, whatever these types say, so
        * the deposit facets and the payment are checked at run time.
+       *
+       * If the offer is taken but settling then fails, the offer stands
+       * and this throws; the escrow stays open, and a cancel refunds both.
        */
       offer: async (
         payment: Payment<'nat'>,
@@ -203,24 +215,29 @@ export const makeEscrows = ({
         // the state may have changed while we waited
         assertOpen(escrowGuid);
         if (getSide(escrowGuid, side).refund) throw Error('already offered');
-        openHolding(mine.commodity, mine.holding).deposit(payment);
-        db.prepare(
-          `UPDATE books_escrows SET ${side}_refund = ?, ${side}_payout = ?
-           WHERE guid = ?`,
-        ).run(refundAccount, payoutAccount, escrowGuid);
+        // Settling is a transaction of its own: a payment's liveness is
+        // kept in memory, which a rollback of its deposit would not restore.
+        transact(() => {
+          openHolding(mine.commodity, mine.holding).deposit(payment);
+          db.prepare(
+            `UPDATE books_escrows SET ${side}_refund = ?, ${side}_payout = ?
+             WHERE guid = ?`,
+          ).run(refundAccount, payoutAccount, escrowGuid);
+        });
         if (getSide(escrowGuid, other(side)).refund) settle(escrowGuid);
         return getState(escrowGuid);
       },
       /** refund whatever was offered; only while the escrow is open */
-      cancel: () => {
-        assertOpen(escrowGuid);
-        for (const s of ['a', 'b'] as const) {
-          const row = getSide(escrowGuid, s);
-          if (row.refund) release(row, row.refund);
-        }
-        setState(escrowGuid, 'cancelled');
-        return 'cancelled';
-      },
+      cancel: () =>
+        transact(() => {
+          assertOpen(escrowGuid);
+          for (const s of ['a', 'b'] as const) {
+            const row = getSide(escrowGuid, s);
+            if (row.refund) release(row, row.refund);
+          }
+          setState(escrowGuid, 'cancelled');
+          return 'cancelled' as const;
+        }),
     });
     seats.set(key, seat);
     seatIds.set(seat, { escrowGuid, side });

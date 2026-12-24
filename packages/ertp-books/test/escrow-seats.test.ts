@@ -25,16 +25,31 @@ const { freeze } = Object;
 type Kind = 'usdc' | 'stock';
 const otherKind = (kind: Kind): Kind => (kind === 'usdc' ? 'stock' : 'usdc');
 
+/** Faults a test can inject into what the escrows are given. */
+type Faults = {
+  /** called as each refund or payout arrives, after the escrow let go of it; throw to fail it */
+  onRelease?: () => void;
+};
+
 /**
  * One incarnation of the books: kits and escrows over `db`, as the
  * ledger in ertp-clerk wires them.
  */
-const openBooks = (
-  db: SqlDatabase,
-  commodities: Record<Kind, Guid>,
-  makeGuid: () => Guid,
-  nowMs: () => number,
-) => {
+const openBooks = ({
+  db,
+  transact,
+  commodities,
+  makeGuid,
+  nowMs,
+  faults,
+}: {
+  db: SqlDatabase;
+  transact: <T>(fn: () => T) => T;
+  commodities: Record<Kind, Guid>;
+  makeGuid: () => Guid;
+  nowMs: () => number;
+  faults: Faults;
+}) => {
   const kitsByGuid = new Map<Guid, IssuerKitForCommodity>();
   const provideKit = (commodityGuid: Guid) => {
     let kit = kitsByGuid.get(commodityGuid);
@@ -58,6 +73,7 @@ const openBooks = (
     provideKit(commodityGuid).accounts.openAccountPurse(accountGuid);
   const escrows = makeEscrows({
     db,
+    transact,
     zone: defaultZone,
     makeGuid,
     commodityOfBrand,
@@ -71,8 +87,15 @@ const openBooks = (
       return accountGuid;
     },
     openHolding: openPurse,
-    depositFacetOf: (commodityGuid, accountGuid) =>
-      openPurse(commodityGuid, accountGuid).getDepositFacet(),
+    depositFacetOf: (commodityGuid, accountGuid) => {
+      const facet = openPurse(commodityGuid, accountGuid).getDepositFacet();
+      return freeze({
+        receive: (payment: object) => {
+          faults.onRelease?.();
+          return facet.receive(payment);
+        },
+      });
+    },
     accountOfDepositFacet: (depositFacet, commodityGuid) => {
       const accountGuid =
         provideKit(commodityGuid).depositFacetGuids.get(depositFacet);
@@ -89,10 +112,11 @@ type Books = ReturnType<typeof openBooks>;
 type Issuers = Books['issuers'];
 type Seat = ReturnType<Books['escrows']['makeEscrow']>['a'];
 
-const makeScenario = (t: ExecutionContext) => {
+const makeScenario = (t: ExecutionContext, faults: Faults = {}) => {
   const rawDb = new Database(':memory:');
   t.teardown(() => rawDb.close());
   const db = wrapBetterSqlite3Database(rawDb);
+  const transact = <T>(fn: () => T): T => rawDb.transaction(fn)();
   initGnuCashSchema(db);
   const makeGuid = mockMakeGuid();
   const nowMs = makeTestClock();
@@ -107,7 +131,8 @@ const makeScenario = (t: ExecutionContext) => {
     usdc: createCommodity('USDC'),
     stock: createCommodity('STOCK'),
   };
-  const restart = () => openBooks(db, commodities, makeGuid, nowMs);
+  const restart = () =>
+    openBooks({ db, transact, commodities, makeGuid, nowMs, faults });
   return { books: restart(), restart };
 };
 
@@ -143,7 +168,11 @@ const makeTrader = (
           payout,
         );
       } catch (err) {
-        purses[kind].deposit(payment);
+        // an offer the escrow took stands, even if settling then failed
+        // (ERTP's isLive type wants an ERef the books' payments aren't)
+        if (await issuers[kind].isLive(payment as never)) {
+          purses[kind].deposit(payment);
+        }
         throw err;
       }
     },
@@ -266,4 +295,56 @@ test('an escrow outlives a restart between the two offers', async t => {
   t.deepEqual(bob.getBalances(), [300n, 7n]);
   const aliceStock = two.kits.stock.accounts.openAccountPurse(alicePayout);
   t.is(aliceStock.getCurrentAmount().value, 3n);
+});
+
+test('a failure between the two payouts loses nothing', async t => {
+  const faults: Faults = {};
+  const { books } = makeScenario(t, faults);
+  const { alice, bob } = startTraders(books);
+  const { a, b } = books.escrows.makeEscrow(
+    books.amount('usdc', 300n),
+    books.amount('stock', 3n),
+  );
+  await alice.trade(a);
+  let releases = 0;
+  faults.onRelease = () => {
+    releases += 1;
+    if (releases === 2) throw Error('injected');
+  };
+  await t.throwsAsync(() => bob.trade(b), { message: 'injected' });
+  t.is(a.getState(), 'open');
+  t.deepEqual(alice.getBalances(), [700n, 0n], 'no payout to alice');
+  t.deepEqual(bob.getBalances(), [0n, 7n], 'no payout to bob');
+  await t.throwsAsync(() => bob.trade(b), { message: 'already offered' });
+  t.deepEqual(bob.getBalances(), [0n, 7n], 'the retry kept its payment');
+
+  releases = 0;
+  t.throws(() => a.cancel(), { message: 'injected' });
+  t.is(a.getState(), 'open');
+  t.deepEqual(alice.getBalances(), [700n, 0n], 'no refund to alice');
+
+  delete faults.onRelease;
+  t.is(a.cancel(), 'cancelled');
+  t.deepEqual(alice.getBalances(), [1000n, 0n]);
+  t.deepEqual(bob.getBalances(), [0n, 10n]);
+});
+
+test('a failed cancel leaves the escrow to settle', async t => {
+  const faults: Faults = {};
+  const { books } = makeScenario(t, faults);
+  const { alice, bob } = startTraders(books);
+  const { a, b } = books.escrows.makeEscrow(
+    books.amount('usdc', 300n),
+    books.amount('stock', 3n),
+  );
+  await alice.trade(a);
+  faults.onRelease = () => {
+    throw Error('injected');
+  };
+  t.throws(() => b.cancel(), { message: 'injected' });
+  t.is(a.getState(), 'open');
+  delete faults.onRelease;
+  t.is(await bob.trade(b), 'settled');
+  t.deepEqual(alice.getBalances(), [700n, 3n]);
+  t.deepEqual(bob.getBalances(), [300n, 7n]);
 });
