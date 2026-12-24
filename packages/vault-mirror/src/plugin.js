@@ -32,7 +32,13 @@ class NotNow extends Error {}
  * No URL, or the mirror doesn't know its key (a 401 or 403): nothing to
  * retry until the URL in settings changes.
  */
-class BadKey extends Error {}
+class BadKey extends Error {
+  /** @param {string} message @param {number} setting which URL setting it was sent with */
+  constructor(message, setting) {
+    super(message);
+    this.setting = setting;
+  }
+}
 /** @param {number} status */
 const retryable = status => status >= 500 || [408, 429].includes(status);
 
@@ -69,6 +75,9 @@ export default class VaultMirror extends Plugin {
   failing = false;
   /** whether the URL or its key is wrong; cleared when the URL changes */
   badKey = false;
+  unloaded = false;
+  /** how many times the URL was set; a request remembers it */
+  urlSetting = 0;
   retryMs = RETRY_MS;
   /** the clock, for how long a backlog item has failed */
   now = () => Date.now();
@@ -136,6 +145,7 @@ export default class VaultMirror extends Plugin {
   }
 
   onunload() {
+    this.unloaded = true;
     for (const t of this.timers.values()) window.clearTimeout(t);
     window.clearTimeout(this.retryTimer);
   }
@@ -222,6 +232,9 @@ export default class VaultMirror extends Plugin {
       return;
     }
     if (e instanceof BadKey) {
+      // the URL was set again while it was on its way: the new one gets
+      // its turn
+      if (e.setting !== this.urlSetting) return;
       if (!this.badKey) new Notice(`vault-mirror: ${e.message}`);
       this.badKey = true;
       return;
@@ -233,10 +246,11 @@ export default class VaultMirror extends Plugin {
           : `vault-mirror: mirror unreachable; will retry. (${e})`,
       );
     this.failing = true;
-    if (this.retryTimer !== undefined) return;
+    if (this.retryTimer !== undefined || this.unloaded) return;
     this.retryTimer = window.setTimeout(() => {
       this.retryTimer = undefined;
-      this.resync();
+      // a resync under way schedules its own retry if it fails
+      if (!this.syncing) this.resync();
     }, this.delay);
     this.delay = Math.min(this.delay * 2, RETRY_MAX_MS);
   }
@@ -244,6 +258,7 @@ export default class VaultMirror extends Plugin {
   /** A new mirror URL: save it, and try it. @param {string} url */
   async setUrl(url) {
     this.settings.url = url.trim();
+    this.urlSetting += 1;
     this.badKey = false;
     await this.save();
     this.retryNow();
@@ -258,9 +273,13 @@ export default class VaultMirror extends Plugin {
   /** @param {Record<string, unknown>} req */
   async post(req) {
     const { url } = this.settings;
+    const setting = this.urlSetting;
     const hash = url.indexOf('#');
     if (hash < 0)
-      throw new BadKey('no mirror URL with a #key in settings; set one');
+      throw new BadKey(
+        'no mirror URL with a #key in settings; set one',
+        setting,
+      );
     let res;
     try {
       res = await requestUrl({
@@ -281,6 +300,7 @@ export default class VaultMirror extends Plugin {
     if (res.status === 401 || res.status === 403)
       throw new BadKey(
         `the mirror doesn't know this key (${res.status}); check the #key in the mirror URL in settings`,
+        setting,
       );
     throw retryable(res.status) ? new NotNow(what) : new Refused(what);
   }
@@ -350,7 +370,7 @@ export default class VaultMirror extends Plugin {
    * Send the backlog, then each file whose hash the mirror doesn't have.
    * A file the mirror refuses is skipped; one it couldn't take now is
    * retried later, after the rest. One at a time: asked again meanwhile,
-   * it runs once more after.
+   * it runs once more after, whether or not this one ended clean.
    */
   resync() {
     if (this.syncing) {
@@ -358,12 +378,17 @@ export default class VaultMirror extends Plugin {
       return this.syncing;
     }
     const loop = async () => {
-      do this.syncAgain = false;
-      while ((await this.syncOnce()) && this.syncAgain);
+      try {
+        do {
+          this.syncAgain = false;
+          await this.syncOnce();
+        } while (this.syncAgain && !this.unloaded);
+      } finally {
+        // at once, so a resync asked for from here on starts anew
+        this.syncing = undefined;
+      }
     };
-    this.syncing = loop().finally(() => {
-      this.syncing = undefined;
-    });
+    this.syncing = loop();
     return this.syncing;
   }
 

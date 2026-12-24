@@ -394,3 +394,29 @@ test('a short burst of 5xx (the mirror restarting) drops nothing', async () => {
   assert.ok(!fake.notices.slice(before).some(n => /gave up/.test(n)));
   plugin.onunload();
 });
+
+test('a URL changed while a request was on its way: the old answer blames nothing', async () => {
+  const root = join(dir, 'vault11');
+  await fs.mkdir(root);
+  fake.answerWith(makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex));
+  const vault = fake.makeApp({ 'a.md': 'a\n' });
+  const plugin = new VaultMirror(vault.app);
+  plugin.retryMs = plugin.delay = 50;
+  const before = fake.notices.length;
+  let first = true;
+  // the new URL is pasted while the request made with the old one is out
+  fake.replyWith(req => {
+    if (req.op !== 'manifest' || !first) return undefined;
+    first = false;
+    plugin.setUrl('http://mirror.example/#k');
+    return { status: 403, text: '{"error":"wrong key"}' };
+  });
+  await plugin.onload();
+  /** @param {string} p */
+  const there = p => fs.readFile(join(root, p), 'utf8').catch(() => undefined);
+  await until(async () => (await there('a.md')) === 'a\n');
+  assert.equal(plugin.badKey, false);
+  assert.ok(!fake.notices.slice(before).some(n => /know this key/.test(n)));
+  fake.replyWith(() => undefined);
+  plugin.onunload();
+});
