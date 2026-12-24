@@ -85,6 +85,7 @@ const {
   hasOwn,
   is,
   prototype,
+  values,
 } = Object;
 const { isArray } = Array;
 const { stringify } = JSON;
@@ -108,6 +109,45 @@ const CONTAINERS = harden([
 /** In a request's or response's init, what Cap'n Web evaluates; the rest is JSON as is. */
 const EVALUATED = harden(['body', 'signal']);
 
+/** Special values that stand for a reference, which only a session makes. */
+const REFERENCES = harden([
+  'export',
+  'promise',
+  'import',
+  'pipeline',
+  'remap',
+  'readable',
+  'writable',
+]);
+
+/** Special values Cap'n Web writes in one way only, as the decoder takes them. */
+const KEPT = harden([
+  'undefined',
+  'nan',
+  'inf',
+  '-inf',
+  'bigint',
+  'bytes',
+  'date',
+  'url',
+  'headers',
+  'request',
+  'response',
+  'blob',
+  'error',
+]);
+
+/** Tags with a form of Cap'n Web's own, for some payloads. */
+const NATIVE_TAGS = harden([
+  'Date',
+  'URL',
+  'Headers',
+  'Request',
+  'Response',
+  'Error',
+  ...CONTAINERS,
+]);
+
 /** Names Cap'n Web's deserializer drops from an object. @param {string} name */
 const dropped = name => name in prototype || name === 'toJSON';
 
@@ -119,6 +159,21 @@ const dropped = name => name in prototype || name === 'toJSON';
  */
 export const escapeName = name =>
   /^[!#]/.test(name) || dropped(name) ? `!${name}` : name;
+
+/**
+ * Whether `e` has a reference in it.
+ *
+ * @param {CapnwebExpr} e
+ * @returns {boolean}
+ */
+const hasReference = e => {
+  if (isArray(e))
+    return (
+      (typeof e[0] === 'string' && REFERENCES.includes(e[0])) ||
+      e.some(hasReference)
+    );
+  return e !== null && typeof e === 'object' && values(e).some(hasReference);
+};
 
 /**
  * Whether Cap'n Web, deserializing `e` and serializing what it got,
@@ -366,6 +421,37 @@ export const makeEncodeToCapnweb = ({
 const encodePlain = makeEncodeToCapnweb();
 
 /**
+ * A special value with no stack: the decoder drops a stack, so it takes
+ * one where Cap'n Web, which sends a stack only if asked to, writes none.
+ *
+ * @param {CapnwebExpr[]} e
+ */
+const withoutStack = e => {
+  if (e[0] !== 'error' || typeof e[3] !== 'string') return e;
+  return e.length > 4 ? [...e.slice(0, 3), null, ...e.slice(4)] : e.slice(0, 3);
+};
+
+/**
+ * Whether the encoder would send the tagged of `tag` and this payload in
+ * Cap'n Web's own form.
+ *
+ * @param {string} tag
+ * @param {CapnwebExpr} payload
+ */
+const hasNativeForm = (tag, payload) => {
+  /** @type {Passable} */
+  let p;
+  try {
+    p = decodeFromCapnweb(payload, plainBuilder);
+  } catch {
+    // a reference, which no form of Cap'n Web's own brings back the same,
+    // or malformed, which decoding it again says
+    return false;
+  }
+  return nativeOf(tag, p) !== undefined;
+};
+
+/**
  * Decode `expr` by way of `P`: every kind of Cap'n Web expression has a
  * builder method.
  *
@@ -399,6 +485,9 @@ export const decodeFromCapnweb = (expr, P) => {
     if (isArray(tag) && rest.length === 0) return P.makeList(tag.map(recur));
     /** @param {boolean} ok */
     const check = ok => ok || Fail`malformed ${q(tag)}: ${q(e)}`;
+    if (typeof tag === 'string' && KEPT.includes(tag) && !hasReference(e))
+      keptByCapnweb(withoutStack(e)) ||
+        Fail`not as Cap'n Web writes it: ${q(e)}`;
     /** @param {CapnwebExpr} x @returns {string} */
     const str = x => (check(typeof x === 'string'), /** @type {string} */ (x));
     /** @param {CapnwebExpr} x @returns {number} */
@@ -510,6 +599,8 @@ export const decodeFromCapnweb = (expr, P) => {
       if (names.length === 2 && hasOwn(obj, '#tag') && hasOwn(obj, 'payload')) {
         const tag = obj['#tag'];
         if (typeof tag !== 'string') throw Fail`malformed #tag: ${q(obj)}`;
+        if (NATIVE_TAGS.includes(tag) && hasNativeForm(tag, obj.payload))
+          throw Fail`not as #tag, but as Cap'n Web's own: ${q(obj)}`;
         return P.makeTagged(tag, recur(obj.payload));
       }
       const name = obj['#symbol'];
@@ -518,7 +609,11 @@ export const decodeFromCapnweb = (expr, P) => {
       throw Fail`malformed: ${q(obj)}`;
     }
     return P.makeRecord(
-      names.map(n => [n.startsWith('!') ? n.slice(1) : n, recur(obj[n])]),
+      names.map(n => {
+        const name = n.startsWith('!') ? n.slice(1) : n;
+        escapeName(name) === n || Fail`not as the encoder escapes it: ${q(n)}`;
+        return [name, recur(obj[n])];
+      }),
     );
   };
 
@@ -627,6 +722,9 @@ export const makePassableBuilder = session => {
     },
   });
 };
+
+/** Passables, with no session: references are refused. */
+const plainBuilder = asCapnwebBuilder(makePassableBuilder({}));
 
 /** @typedef {ArrayBuffer & { sliceToImmutable(): ArrayBuffer }} ImmutableSlicer an ArrayBuffer, with the immutable-ArrayBuffer shim's method */
 

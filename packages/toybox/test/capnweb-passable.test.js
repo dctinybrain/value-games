@@ -355,8 +355,57 @@ test('malformed expressions are refused', () => {
   assert.throws(() => decode(['frob', 1]), /unknown special value/);
   assert.throws(() => decode({ '#tag': 1, payload: 2 }), /malformed #tag/);
   assert.throws(() => decode({ '#nope': 1 }), /malformed/);
-  assert.throws(() => decode(['bytes', 'AQ', 'Nope']), /malformed "bytes"/);
+  assert.throws(
+    () => decode(['bytes', 'AQ', 'Nope']),
+    /not as Cap'n Web writes it/,
+  );
   assert.throws(() => decode({ '#symbol': '@@nope' }), /well known symbol/);
+});
+
+/** Encodings of a passable other than the encoder's. @type {[string, CapnwebExpr][]} */
+const ALTERNATES = [
+  ['a name escaped twice over', { a: 1, '!a': 2 }],
+  ['a needless !', { '!a': 1 }],
+  ["a name Cap'n Web would drop, unescaped", { toString: 1 }],
+  ['a tagged Date as #tag', { '#tag': 'Date', payload: 5 }],
+  ['a tagged URL as #tag', { '#tag': 'URL', payload: 'https://example.com/' }],
+  [
+    'a tagged Error as #tag',
+    { '#tag': 'Error', payload: { name: 'TypeError', message: 'm', code: 1 } },
+  ],
+  ['nan, with more', ['nan', 0]],
+  ['inf, with more', ['inf', null]],
+  ['undefined, with more', ['undefined', 1]],
+  ['bigint digits with a leading zero', ['bigint', '007']],
+  ['bigint -0', ['bigint', '-0']],
+  ['a fractional date', ['date', 1.5]],
+  ['a URL not as URL writes it', ['url', 'HTTP://A']],
+  ['headers not as Headers lists them', ['headers', [['X-A', '1']]]],
+  ['padded base64', ['bytes', 'AQ==']],
+  ['base64 with stray bits', ['bytes', 'AR']],
+  ['an error with empty props', ['error', 'TypeError', 'm', null, {}]],
+  ['an error with a null stack only', ['error', 'TypeError', 'm', null]],
+  ['a blob with no stream', ['blob', 'text/plain', 'x']],
+];
+
+for (const [label, expr] of ALTERNATES) {
+  test(`${label}: refused, so each passable has one encoding`, () => {
+    assert.throws(() => decode(expr), /not as/);
+  });
+}
+
+test("a stack is dropped, and a tagged with no form of Cap'n Web's own goes as #tag", () => {
+  const err = /** @type {Error} */ (
+    decode(['error', 'TypeError', 'm', 'at x'])
+  );
+  assert.ok(err instanceof TypeError);
+  assert.doesNotMatch(String(err.stack), /at x/);
+  for (const payload of [1.5, 'soon']) {
+    assertSame(
+      decode({ '#tag': 'Date', payload }),
+      makeTagged('Date', payload),
+    );
+  }
 });
 
 test('the same decoding, built as Justin', () => {
@@ -369,7 +418,6 @@ test('the same decoding, built as Justin', () => {
       when: new Date(0),
     }),
   );
-  expr['a b'][3] = null; // a stack isn't sent
   assert.equal(
     decodeFromCapnweb(expr, J),
     '{n:1n,list:[undefined,NaN],"a b":TypeError("no"),when:makeTagged("Date",0)}',
