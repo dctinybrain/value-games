@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  accepting,
   cookiesFor,
   originsFreed,
   originsOf,
@@ -153,6 +154,21 @@ test('one proposal per endpoint and site; dropping one frees only the hosts no o
     'https://www.example/*',
     'http://127.0.0.1/*',
   ]);
+});
+
+test('a replacement gives up the hosts only the old proposal needed, and closes its door', () => {
+  const other = { ...p, site: 'https://other.example/', key: 'k'.repeat(32) };
+  assert.deepEqual(accepting([other], p), { next: [other, p], freed: [] });
+  const wider = { ...p, domain: 'example', key: 'n'.repeat(32) };
+  assert.deepEqual(accepting([other, p], wider), {
+    next: [other, wider],
+    freed: ['https://www.example/*'],
+    orphan: p,
+  });
+  assert.deepEqual(accepting([p], { ...p, cookies: ['sid'] }), {
+    next: [{ ...p, cookies: ['sid'] }],
+    freed: [],
+  });
 });
 
 test('reads only the cookies named, and refuses to send without each', () => {

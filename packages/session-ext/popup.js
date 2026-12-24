@@ -36,7 +36,10 @@ const send = async (
   /** @type {Record<string, string>} */ cookies,
 ) => {
   const { url, init } = setRequest(p, cookies, new Date().toISOString());
-  const res = await fetch(url, init);
+  const res = await fetch(url, {
+    ...init,
+    signal: AbortSignal.timeout(10_000),
+  });
   return {
     status: res.status,
     body: await res.json().catch(() => ({ error: 'not JSON' })),

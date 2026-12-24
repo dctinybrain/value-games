@@ -200,6 +200,23 @@ export const originsFreed = (dropped, remaining) => {
 };
 
 /**
+ * What accepting `p` changes: the proposals to keep; the hosts only the
+ * proposal it replaces needed, to give up; and that proposal, if its
+ * door (another key) is to be closed.
+ *
+ * @param {Proposal[]} accepted
+ * @param {Proposal} p
+ * @returns {{ next: Proposal[], freed: string[], orphan?: Proposal }}
+ */
+export const accepting = (accepted, p) => {
+  const next = withProposal(accepted, p);
+  const was = accepted.find(a => proposalId(a) === proposalId(p));
+  if (!was) return { next, freed: [] };
+  const freed = originsFreed(was, next);
+  return was.key === p.key ? { next, freed } : { next, freed, orphan: was };
+};
+
+/**
  * The cookies for `p`, by name, from chrome.cookies.getAll results for
  * each of its names; only those, and only with a value.
  *

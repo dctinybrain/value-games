@@ -6,6 +6,7 @@
  */
 import { proposalIcon } from './hashicon.js';
 import {
+  accepting,
   originsFreed,
   originsOf,
   parseProposal,
@@ -14,7 +15,6 @@ import {
   review,
   revokeRequest,
   siteName,
-  withProposal,
 } from './proposal.js';
 
 /** @typedef {import('./proposal.js').Proposal} Proposal */
@@ -61,28 +61,39 @@ const show = async () => {
   }
 };
 
-/** forget `p`, give up the hosts nothing else needs, and tell the app to close its door */
+/** how long to wait for an app to answer */
+const TIMEOUT_MS = 10_000;
+
+/** tell `p`'s app to close its door; what it said, or that it wasn't told */
+const revokeAtApp = async (/** @type {Proposal} */ p) => {
+  try {
+    const { url, init } = revokeRequest(p);
+    const res = await fetch(url, {
+      ...init,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    return report(
+      p,
+      res.status,
+      await res.json().catch(() => ({ error: 'not JSON' })),
+    );
+  } catch (err) {
+    return `${p.label}: dropped here, but the app wasn't told (${err instanceof Error ? err.message : err}); revoke it on the app's page`;
+  }
+};
+
+/** forget `p`, give up the hosts nothing else needs, then tell the app to close its door */
 const dropIt = async (/** @type {Proposal} */ p) => {
   const remaining = (await accepted()).filter(
     a => proposalId(a) !== proposalId(p),
   );
   await keep(remaining);
   const freed = originsFreed(p, remaining);
-  let told;
-  try {
-    const { url, init } = revokeRequest(p);
-    const res = await fetch(url, init);
-    told = report(
-      p,
-      res.status,
-      await res.json().catch(() => ({ error: 'not JSON' })),
-    );
-  } catch (err) {
-    told = `${p.label}: dropped here, but the app wasn't told (${err instanceof Error ? err.message : err}); revoke it on the app's page`;
-  }
+  // before the app answers, which may take long or never come
   if (freed.length) await chrome.permissions.remove({ origins: freed });
-  say(told);
   await show();
+  say(`${p.label}: dropped; telling the app…`);
+  say(await revokeAtApp(p));
 };
 
 $('review').onclick = async () => {
@@ -126,11 +137,17 @@ $('accept').onclick = () => {
     async granted => {
       if (!granted)
         return say('not accepted: the browser did not grant access', true);
-      await keep(withProposal(await accepted(), p));
+      const { next, freed, orphan } = accepting(await accepted(), p);
+      await keep(next);
+      if (freed.length) await chrome.permissions.remove({ origins: freed });
       pending = undefined;
       $('proposed').hidden = true;
-      say(`accepted ${p.label}`);
+      say(`accepted ${siteName(p)}`);
       await show();
+      if (orphan)
+        say(
+          `accepted ${siteName(p)}; the one it replaced: ${await revokeAtApp(orphan)}`,
+        );
     },
     err => say(String(err.message ?? err), true),
   );
