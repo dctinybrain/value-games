@@ -43,7 +43,8 @@
  * The decoder takes one encoding of each passable: the encoder's. It
  * refuses a `{"#tag"}` that has Cap'n Web's own form, a special value
  * other than as Cap'n Web writes it (`["date", 1.5]`, `["nan", 0]`,
- * `["bigint", "007"]`), and a needless or missing `!`. Two exceptions: a
+ * `["bigint", "007"]`, an error named `Foo`, which Cap'n Web makes an
+ * `Error`), and a needless or missing `!`. Two exceptions: a
  * stack, which it drops; and a special value with a reference in it, which
  * Cap'n Web can't write back without a session.
  *

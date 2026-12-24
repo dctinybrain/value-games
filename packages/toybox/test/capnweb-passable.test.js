@@ -390,6 +390,7 @@ const ALTERNATES = [
   ['base64 with stray bits', ['bytes', 'AR']],
   ['an error with empty props', ['error', 'TypeError', 'm', null, {}]],
   ['an error with a null stack only', ['error', 'TypeError', 'm', null]],
+  ["an error with a name Cap'n Web makes Error", ['error', 'Foo', 'm']],
   ['a blob with no stream', ['blob', 'text/plain', 'x']],
 ];
 
