@@ -175,17 +175,16 @@ export const makeEscrows = ({
     if (state !== 'open') throw Error(`escrow ${state}`);
   };
 
-  const settle = (escrowGuid: Guid) => {
+  /** pay each side what it wants; call it within `transact` */
+  const settleWithin = (escrowGuid: Guid) => {
     const a = getSide(escrowGuid, 'a');
     const b = getSide(escrowGuid, 'b');
     const { payout: toA } = a;
     const { payout: toB } = b;
     if (!toA || !toB) throw Error('both sides must offer first');
-    transact(() => {
-      release(a, toB);
-      release(b, toA);
-      setState(escrowGuid, 'settled');
-    });
+    release(a, toB);
+    release(b, toA);
+    setState(escrowGuid, 'settled');
   };
 
   const makeSeat = zone.exoClass(
@@ -212,9 +211,9 @@ export const makeEscrows = ({
        * A remote caller can pass anything, whatever these types say, so
        * the deposit facets and the payment are checked at run time.
        *
-       * If the offer is taken but settling then fails, the offer stands
-       * and this throws; the escrow stays open until the host's `resume`
-       * settles it or a cancel refunds both.
+       * The offer that completes the escrow settles it in the same
+       * transaction: if settling fails, the offer isn't taken, and the
+       * payment stays live.
        */
       async offer(
         payment: Payment<'nat'>,
@@ -239,18 +238,16 @@ export const makeEscrows = ({
         // the state may have changed while we waited
         assertOpen(escrowGuid);
         if (getSide(escrowGuid, side).refund) throw Error('already offered');
-        // A payment's liveness is kept in memory, which a rollback does
-        // not restore, so its deposit comes last, and settling is a
-        // transaction of its own.
-        transact(() => {
+        // a payment's liveness is in the ledger, so a rollback restores it
+        return transact(() => {
           db.prepare(
             `UPDATE books_escrows SET ${side}_refund = ?, ${side}_payout = ?
              WHERE guid = ?`,
           ).run(refundAccount, payoutAccount, escrowGuid);
           openHolding(mine.commodity, mine.holding).deposit(payment);
+          if (getSide(escrowGuid, other(side)).refund) settleWithin(escrowGuid);
+          return getState(escrowGuid);
         });
-        if (getSide(escrowGuid, other(side)).refund) settle(escrowGuid);
-        return getState(escrowGuid);
       },
       /** refund whatever was offered; only while the escrow is open */
       cancel(): 'cancelled' {
@@ -341,10 +338,13 @@ export const makeEscrows = ({
   };
 
   /**
-   * Settle every open escrow that both sides have offered to: one whose
-   * settle failed, or whose process stopped between taking the second
-   * offer and settling. Hosts call this on start. Each escrow settles in
-   * a transaction of its own, so calling it again is harmless.
+   * Settle every open escrow that both sides have offered to. An offer
+   * that completes an escrow settles it in the same transaction, so this
+   * finds none unless the rows were written some other way: by an
+   * earlier version that settled apart from taking the offer, or by
+   * hand. Each
+   * escrow settles in a transaction of its own, so calling it again is
+   * harmless.
    *
    * @returns the escrows it settled
    * @throws an AggregateError of the escrows it could not settle, after
@@ -362,7 +362,7 @@ export const makeEscrows = ({
     const errors: unknown[] = [];
     for (const { guid } of rows) {
       try {
-        settle(guid);
+        transact(() => settleWithin(guid));
         settled.push(guid);
       } catch (cause) {
         errors.push(Error(`escrow ${guid}`, { cause }));

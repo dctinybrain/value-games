@@ -192,7 +192,7 @@ const makeScenario = (t: ExecutionContext, faults: Faults = {}) => {
   const countAccounts = () =>
     db.prepare<[], { n: number }>('SELECT count(*) AS n FROM accounts').get()
       ?.n;
-  return { ...restart(), restart, countAccounts };
+  return { ...restart(), restart, countAccounts, db };
 };
 
 /**
@@ -228,7 +228,7 @@ const makeTrader = (
           payout,
         );
       } catch (err) {
-        // an offer the escrow took stands, even if settling then failed
+        // take back a payment the escrow refused
         // (ERTP's isLive type wants an ERef the books' payments aren't)
         if (await issuers[kind].isLive(payment as never)) {
           purses[kind].deposit(payment);
@@ -393,7 +393,7 @@ test('an escrow seat outlives a restart between the two offers', async t => {
   t.is(aliceStock.getCurrentAmount().value, 3n);
 });
 
-test('a failure between the two payouts loses nothing', async t => {
+test('a failure between the two payouts takes neither offer', async t => {
   const faults: Faults = {};
   const { zone, books } = makeScenario(t, faults);
   const { alice, bob } = startTraders(zone, books);
@@ -410,19 +410,14 @@ test('a failure between the two payouts loses nothing', async t => {
   await t.throwsAsync(() => bob.trade(b), { message: 'injected' });
   t.is(a.getState(), 'open');
   t.deepEqual(alice.getBalances(), [700n, 0n], 'no payout to alice');
-  t.deepEqual(bob.getBalances(), [0n, 7n], 'no payout to bob');
-  await t.throwsAsync(() => bob.trade(b), { message: 'already offered' });
-  t.deepEqual(bob.getBalances(), [0n, 7n], 'the retry kept its payment');
-
-  releases = 0;
-  t.throws(() => a.cancel(), { message: 'injected' });
-  t.is(a.getState(), 'open');
-  t.deepEqual(alice.getBalances(), [700n, 0n], 'no refund to alice');
+  t.deepEqual(bob.getBalances(), [0n, 10n], 'bob kept his payment');
+  assertConserved(t, books, [alice, bob]);
 
   delete faults.onRelease;
-  t.is(a.cancel(), 'cancelled');
-  t.deepEqual(alice.getBalances(), [1000n, 0n]);
-  t.deepEqual(bob.getBalances(), [0n, 10n]);
+  t.is(await bob.trade(b), 'settled', 'a retry is taken');
+  t.deepEqual(alice.getBalances(), [700n, 3n]);
+  t.deepEqual(bob.getBalances(), [300n, 7n]);
+  assertConserved(t, books, [alice, bob]);
 });
 
 test('a failed cancel leaves the escrow to settle', async t => {
@@ -598,35 +593,54 @@ test('an offer whose row update fails keeps its payment live', async t => {
   assertConserved(t, books, [alice, bob]);
 });
 
-test('resume settles an escrow whose settle failed', async t => {
+test('resume settles an open escrow that both sides are in', async t => {
   const faults: Faults = {};
-  const { zone, books } = makeScenario(t, faults);
-  const { alice, bob } = startTraders(zone, books);
+  const { zone, books, db } = makeScenario(t, faults);
+  const { alice } = startTraders(zone, books);
   const { a, b } = books.escrows.makeEscrow(
     books.amount('usdc', 300n),
     books.amount('stock', 3n),
   );
-  const seatA = books.escrows.describeSeat(a);
+  const seatB = books.escrows.describeSeat(b);
+  if (!seatB) throw Error('not a seat');
+  const { escrowGuid } = seatB;
   await alice.trade(a);
+
+  // b's offer taken without settling, as offers no longer are
+  const { usdc, stock } = books.kits;
+  const bobUsdc = books.issuers.usdc.makeEmptyPurse();
+  const bobStock = books.issuers.stock.makeEmptyPurse();
+  const row = db
+    .prepare<[Guid], { holding: Guid }>(
+      'SELECT b_holding AS holding FROM books_escrows WHERE guid = ?',
+    )
+    .get(escrowGuid);
+  if (!row) throw Error('no such escrow');
+  stock.accounts
+    .openAccountPurse(row.holding)
+    .deposit(stock.kit.mint.mintPayment(books.amount('stock', 3n)));
+  db.prepare(
+    'UPDATE books_escrows SET b_refund = ?, b_payout = ? WHERE guid = ?',
+  ).run(stock.purseGuidOf(bobStock), usdc.purseGuidOf(bobUsdc), escrowGuid);
+
   faults.onRelease = () => {
     throw Error('injected');
   };
-  await t.throwsAsync(() => bob.trade(b), { message: 'injected' });
   const failed = t.throws(() => books.escrows.resume(), {
     instanceOf: AggregateError,
     message: 'escrows not settled',
   });
   t.deepEqual(
     failed.errors.map((e: Error) => [e.message, (e.cause as Error).message]),
-    [[`escrow ${seatA?.escrowGuid}`, 'injected']],
+    [[`escrow ${escrowGuid}`, 'injected']],
   );
   t.is(a.getState(), 'open');
 
   delete faults.onRelease;
-  t.deepEqual(books.escrows.resume(), [seatA?.escrowGuid]);
+  t.deepEqual(books.escrows.resume(), [escrowGuid]);
   t.is(a.getState(), 'settled');
   t.deepEqual(alice.getBalances(), [700n, 3n]);
-  t.deepEqual(bob.getBalances(), [300n, 7n]);
-  assertConserved(t, books, [alice, bob]);
+  t.is(bobUsdc.getCurrentAmount().value, 300n);
+  t.is(books.held('usdc') + books.held('stock'), 0n);
   t.deepEqual(books.escrows.resume(), [], 'nothing left to settle');
 });
