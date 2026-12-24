@@ -188,13 +188,39 @@ export const buildRootObject = ({ E, Far, M, zone }, { entropy }) => {
   const update = (name, more) =>
     sites.set(name, harden({ ...sites.get(name), ...more }));
 
+  /** @type {Map<string, Promise<unknown>>} each site's last store change, by name */
+  const tails = new Map();
+  /**
+   * Run `change` once `name`'s earlier store changes are done, so a set's
+   * writes and a revoke's deletes never interleave.
+   *
+   * @template T
+   * @param {string} name
+   * @param {() => Promise<T>} change
+   * @returns {Promise<T>}
+   */
+  const serially = (name, change) => {
+    const run = (tails.get(name) ?? Promise.resolve()).then(change);
+    // the caller sees a failure; the next change runs anyway
+    tails.set(
+      name,
+      run.catch(() => {}),
+    );
+    return run;
+  };
+
   /** Close `name`'s door, and clear the session from its store. @param {string} name */
-  const revoke = async name => {
-    const { key, layout, store } = sites.get(name);
+  const revoke = name => {
+    const { key } = sites.get(name);
     if (key !== undefined && doors.has(key)) doors.delete(key);
     update(name, { key: undefined, at: undefined });
-    for (const k of Object.keys(layout))
-      if (await E(store).has(k)) await E(store).delete(k);
+    return serially(name, async () => {
+      const { layout, store } = sites.get(name);
+      for (const k of Object.keys(layout))
+        if (await E(store).has(k)) await E(store).delete(k);
+      // a set that finished meanwhile said when
+      update(name, { at: undefined });
+    });
   };
 
   const makeSite = zone.exoClass(
@@ -241,18 +267,28 @@ export const buildRootObject = ({ E, Far, M, zone }, { entropy }) => {
     },
   );
 
-  /** @param {string} name @param {any} req */
-  const set = async (name, { cookies, at }) => {
-    const { descriptor, layout, store, after } = sites.get(name);
+  const closed = json(403, { ok: false, error: 'not an open session key' });
+
+  /** @param {string} name @param {string} key @param {any} req */
+  const set = async (name, key, { cookies, at }) => {
+    const { descriptor, after } = sites.get(name);
     const why = cookieRefusal(descriptor.cookies, cookies);
     if (why) return json(400, { ok: false, error: why });
     if (typeof at !== 'string' || !ISO_TIME.test(at))
       return json(400, { ok: false, error: 'at: expected an ISO 8601 time' });
-    for (const [k, v] of entriesFor(layout, cookies)) {
-      if (await E(store).has(k)) await E(store).set(k, v);
-      else await E(store).init(k, v);
-    }
-    update(name, { at });
+    const written = await serially(name, async () => {
+      // the door may have closed while this waited its turn
+      if (sites.get(name).key !== key) return false;
+      const { layout, store } = sites.get(name);
+      for (const [k, v] of entriesFor(layout, cookies)) {
+        if (await E(store).has(k)) await E(store).set(k, v);
+        else await E(store).init(k, v);
+      }
+      if (sites.get(name).key !== key) return false;
+      update(name, { at });
+      return true;
+    });
+    if (!written) return closed;
     const stored = `${descriptor.label} session stored`;
     if (!after) return json(200, { ok: true, summary: stored });
     try {
@@ -280,10 +316,9 @@ export const buildRootObject = ({ E, Far, M, zone }, { entropy }) => {
     if (!req || typeof req !== 'object')
       return json(400, { ok: false, error: 'expected a JSON object' });
     const { key, op = 'set' } = req;
-    if (typeof key !== 'string' || !doors.has(key))
-      return json(403, { ok: false, error: 'not an open session key' });
+    if (typeof key !== 'string' || !doors.has(key)) return closed;
     const name = doors.get(key);
-    if (op === 'set') return set(name, req);
+    if (op === 'set') return set(name, key, req);
     if (op === 'revoke') {
       await revoke(name);
       return json(200, {

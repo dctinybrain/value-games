@@ -290,3 +290,27 @@ test('doors outlive a restart; a changed descriptor closes the door for review',
   );
   assert.notEqual(keyIn(await E(changed).fragment()), key);
 });
+
+test('a revoke wins over a set in flight, whichever starts first', async () => {
+  const { keeper, store } = incarnate(makeKv());
+  const site = keeper.site('bookmarks', descriptor, { store, layout });
+  const cookies = { sid: 's', csrf: 'c' };
+  const at = '2026-11-17T15:00:00Z';
+
+  const key = keyIn(await E(site).fragment());
+  const [sent] = await Promise.all([
+    ask(keeper, { key, cookies, at }),
+    E(site).revoke(),
+  ]);
+  assert.equal(sent.status, 403);
+  assert.equal(store.getSize(), 0);
+  assert.equal(site.status().at, undefined);
+
+  const again = keyIn(await E(site).fragment());
+  const [, late] = await Promise.all([
+    E(site).revoke(),
+    ask(keeper, { key: again, cookies, at }),
+  ]);
+  assert.equal(late.status, 403);
+  assert.equal(store.getSize(), 0);
+});
