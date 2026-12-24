@@ -295,7 +295,11 @@ export default class VaultMirror extends Plugin {
       throw e;
     }
     this.down = false;
-    if (res.status === 200) return res.json;
+    if (res.status === 200) {
+      // the key works after all, as the mirror says
+      if (setting === this.urlSetting) this.badKey = false;
+      return res.json;
+    }
     const what = `${res.status} on ${req.op} ${req.path ?? req.from ?? ''}: ${String(res.text).slice(0, 200)}`;
     if (res.status === 401 || res.status === 403)
       throw new BadKey(

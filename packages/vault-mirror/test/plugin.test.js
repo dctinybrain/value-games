@@ -312,6 +312,10 @@ test('a wrong key says so once, and waits for a new URL', async () => {
   await until(async () => (await there('b.md')) === 'b\n');
   await until(() => !plugin.backlog.length);
   assert.equal(vault.app.data.url, 'http://mirror.example/#k');
+  // a key the mirror took again, as when it was restored on the mirror
+  plugin.badKey = true;
+  vault.modify('b.md', 'b\nbee\n');
+  await until(() => !plugin.badKey);
   plugin.onunload();
 });
 
