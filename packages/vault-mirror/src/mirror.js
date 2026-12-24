@@ -16,7 +16,9 @@ import { join, normalize, isAbsolute, dirname, relative, sep } from 'node:path';
 
 /**
  * Files under `root`, named by vault paths. A path that leaves `root`, or
- * names `.git` at the top, is refused.
+ * has a segment starting with `.` (`.git`, `.obsidian`, `..`), is
+ * refused: Obsidian never reports those, and a `.git` anywhere would give
+ * git commands to whoever holds the key.
  *
  * @param {string} root
  * @param {FsPowers} fs
@@ -29,7 +31,8 @@ export const makeTree = (root, fs) => {
     const rel = normalize(path);
     if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`))
       throw Error(`${path}: not within the vault`);
-    if (rel.split(sep)[0] === '.git') throw Error(`${path}: is git's`);
+    if (rel.split(sep).some(seg => seg.startsWith('.')))
+      throw Error(`${path}: a hidden name`);
     return join(root, rel);
   };
   let tmp = 0;

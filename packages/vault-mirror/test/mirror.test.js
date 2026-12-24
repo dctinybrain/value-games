@@ -53,8 +53,21 @@ test('paths stay in the vault, and out of .git', async () => {
   const { root, mirror } = await setup();
   await fs.mkdir(join(root, '.git'));
   await fs.writeFile(join(root, '.git', 'HEAD'), 'ref');
-  for (const path of ['../x', '/etc/passwd', '.git/HEAD', 'a/../../x', ''])
+  const bad = ['../x', '/etc/passwd', '.git/HEAD', 'a/../../x', ''];
+  const hidden = [
+    'notes/.git/config',
+    'a/.obsidian/x',
+    '.env',
+    'a/b/../.git/HEAD',
+  ];
+  for (const path of [...bad, ...hidden])
     await assert.rejects(mirror.handle({ op: 'put', path, text: 'x' }));
+  await fs.writeFile(join(root, 'a.md'), 'a');
+  await assert.rejects(
+    mirror.handle({ op: 'rename', from: 'a.md', to: 'n/.git/HEAD' }),
+  );
+  await fs.rm(join(root, 'a.md'));
+  assert.deepEqual(await fs.readdir(root), ['.git']);
   await assert.rejects(mirror.handle({ op: 'chmod' }), /no such op/);
   await assert.rejects(mirror.handle({ op: 'hasOwnProperty' }), /no such op/);
   assert.deepEqual(await mirror.handle({ op: 'manifest' }), {});
