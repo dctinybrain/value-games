@@ -187,18 +187,20 @@ export const makeEscrow = ({
       accept(): void {
         const { state } = this;
         if (!state.live) throw new Error('escrow offer not live');
-        state.live = false;
         retargetSplit(state.leftHoldingSplitGuid, state.leftToAccountGuid);
         retargetSplit(state.rightHoldingSplitGuid, state.rightToAccountGuid);
         markCleared(state.txGuid);
+        // last, so the offer stays live if its SQL throws
+        state.live = false;
       },
       cancel(): void {
         const { state } = this;
         if (!state.live) throw new Error('escrow offer not live');
-        state.live = false;
         retargetSplit(state.leftHoldingSplitGuid, state.leftAccountGuid);
         retargetSplit(state.rightHoldingSplitGuid, state.rightAccountGuid);
         markCleared(state.txGuid);
+        // last, so the offer stays live if its SQL throws
+        state.live = false;
       },
       getOfferId(): string {
         return this.state.txGuid;
