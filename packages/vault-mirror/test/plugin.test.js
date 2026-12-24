@@ -142,3 +142,34 @@ test('while the mirror is unreachable, the plugin keeps changes and sends them w
   );
   plugin.onunload();
 });
+
+test('deletes and renames made offline outlive the app', async () => {
+  const root = join(dir, 'vault3');
+  await fs.mkdir(root);
+  fake.answerWith(makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex));
+  const vault = fake.makeApp({ 'a.md': 'a\n', 'b.md': 'bee\n' });
+  const first = new VaultMirror(vault.app);
+  await first.onload();
+  /** @param {string} p */
+  const there = p => fs.readFile(join(root, p), 'utf8').catch(() => undefined);
+  await until(async () => (await there('b.md')) === 'bee\n');
+
+  fake.setDown(true);
+  vault.remove('a.md');
+  vault.rename('b.md', 'c.md');
+  await until(() => first.down);
+  await first.saving;
+  // Android kills the app
+  first.onunload();
+  vault.forget();
+
+  fake.setDown(false);
+  const second = new VaultMirror(vault.app);
+  await second.onload();
+  await until(async () => (await there('c.md')) === 'bee\n');
+  await until(async () => (await fs.readdir(root)).join() === 'c.md');
+  await until(() => !second.backlog.length);
+  await second.saving;
+  assert.deepEqual(vault.app.data.backlog, []);
+  second.onunload();
+});

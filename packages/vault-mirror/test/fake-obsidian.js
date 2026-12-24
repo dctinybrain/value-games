@@ -11,8 +11,11 @@ export class Plugin {
   constructor(app) {
     this.app = app;
   }
-  loadData = async () => this.app.data;
-  saveData = async () => {};
+  loadData = async () => structuredClone(this.app.data);
+  /** @param {unknown} data */
+  saveData = async data => {
+    this.app.data = structuredClone(data);
+  };
   addSettingTab() {}
   addCommand() {}
   registerEvent() {}
@@ -80,6 +83,10 @@ export const makeApp = files => {
   };
   return {
     app,
+    /** The app stopped: its plugins no longer hear events. */
+    forget: () => {
+      for (const name of Object.keys(handlers)) delete handlers[name];
+    },
     /** @param {string} path @param {string} text */
     modify: (path, text) => {
       const created = !contents.has(path);

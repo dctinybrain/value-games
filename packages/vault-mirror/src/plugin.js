@@ -39,8 +39,15 @@ export default class VaultMirror extends Plugin {
   timers = new Map();
   /** one request at a time, in order; never left rejected */
   turn = Promise.resolve();
-  /** @type {Record<string, unknown>[]} deletes and renames not yet acknowledged */
+  /**
+   * deletes and renames not yet acknowledged, kept with the settings so
+   * they outlive the app
+   *
+   * @type {Record<string, unknown>[]}
+   */
   backlog = [];
+  /** saves of the settings and backlog, in order; never left rejected */
+  saving = Promise.resolve();
   /** whether the last request failed to reach the mirror */
   down = false;
   retryMs = RETRY_MS;
@@ -49,7 +56,9 @@ export default class VaultMirror extends Plugin {
   retryTimer;
 
   async onload() {
-    this.settings = { url: '', ...(await this.loadData()) };
+    const { backlog, ...settings } = { url: '', ...(await this.loadData()) };
+    this.settings = settings;
+    if (Array.isArray(backlog)) this.backlog = backlog;
     this.addSettingTab(new MirrorSettings(this.app, this));
     this.addCommand({
       id: 'resync',
@@ -118,9 +127,18 @@ export default class VaultMirror extends Plugin {
     );
   }
 
+  /** Save the settings and backlog, after the saves before. */
+  save() {
+    this.saving = this.saving
+      .then(() => this.saveData({ ...this.settings, backlog: this.backlog }))
+      .catch(e => console.error('vault-mirror: saving', e));
+    return this.saving;
+  }
+
   /** @param {Record<string, unknown>} req a delete or rename */
   later(req) {
     this.backlog.push(req);
+    this.save();
     if (!this.down) this.run(() => this.flush()).catch(e => this.trouble(e));
   }
 
@@ -134,6 +152,7 @@ export default class VaultMirror extends Plugin {
         console.warn('vault-mirror: refused; dropping', this.backlog[0], e);
       }
       this.backlog.shift();
+      this.save();
     }
   }
 
@@ -274,7 +293,7 @@ class MirrorSettings extends PluginSettingTab {
       .addText(t =>
         t.setValue(this.plugin.settings.url).onChange(async url => {
           this.plugin.settings.url = url.trim();
-          await this.plugin.saveData(this.plugin.settings);
+          await this.plugin.save();
         }),
       );
   }
