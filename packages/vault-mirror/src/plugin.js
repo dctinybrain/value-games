@@ -90,6 +90,8 @@ export default class VaultMirror extends Plugin {
       this.registerEvent(
         vault.on('delete', f => {
           this.sent.delete(f.path);
+          window.clearTimeout(this.timers.get(f.path));
+          this.timers.delete(f.path);
           this.later({ op: 'delete', path: f.path });
         }),
       );
@@ -99,6 +101,12 @@ export default class VaultMirror extends Plugin {
           this.sent.delete(from);
           if (was !== undefined) this.sent.set(f.path, was);
           this.later({ op: 'rename', from, to: f.path });
+          // an edit still pending goes under the new name, after the rename
+          if (this.timers.has(from)) {
+            window.clearTimeout(this.timers.get(from));
+            this.timers.delete(from);
+            if (f instanceof TFile) this.soon(f);
+          }
         }),
       );
       this.resync();
@@ -224,6 +232,23 @@ export default class VaultMirror extends Plugin {
   }
 
   /**
+   * Read `f` from the vault, or undefined if it's gone: a local failure,
+   * not the mirror's.
+   *
+   * @template T
+   * @param {TFile} f
+   * @param {(f: TFile) => Promise<T>} read
+   */
+  async local(f, read) {
+    try {
+      return await read(f);
+    } catch (e) {
+      console.warn('vault-mirror: cannot read; skipping', f.path, e);
+      return undefined;
+    }
+  }
+
+  /**
    * Send `f` as a patch against what was last sent, or whole.
    *
    * @param {TFile} f
@@ -231,7 +256,8 @@ export default class VaultMirror extends Plugin {
   async send(f) {
     const { vault } = this.app;
     if (!isText(f)) {
-      const bytes = await vault.readBinary(f);
+      const bytes = await this.local(f, g => vault.readBinary(g));
+      if (bytes === undefined) return;
       const hash = await sha256Hex(bytes);
       if (this.sent.get(f.path) === hash) return;
       await this.post({
@@ -242,7 +268,8 @@ export default class VaultMirror extends Plugin {
       this.sent.set(f.path, hash);
       return;
     }
-    const text = await vault.read(f);
+    const text = await this.local(f, g => vault.read(g));
+    if (text === undefined) return;
     const before = this.sent.get(f.path);
     if (typeof before === 'string') {
       const op = diffOp(before, text);
@@ -278,11 +305,16 @@ export default class VaultMirror extends Plugin {
       const { vault } = this.app;
       const todo = [];
       for (const f of vault.getFiles()) {
-        const text = isText(f) ? await vault.read(f) : undefined;
-        const hash =
-          text === undefined
-            ? await sha256Hex(await vault.readBinary(f))
-            : await textSha256(text);
+        let text, hash;
+        if (isText(f)) {
+          text = await this.local(f, g => vault.read(g));
+          if (text === undefined) continue;
+          hash = await textSha256(text);
+        } else {
+          const bytes = await this.local(f, g => vault.readBinary(g));
+          if (bytes === undefined) continue;
+          hash = await sha256Hex(bytes);
+        }
         if (theirs[f.path] === hash) this.sent.set(f.path, text ?? hash);
         else todo.push(f);
       }

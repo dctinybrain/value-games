@@ -244,3 +244,27 @@ test('a rename the mirror could not do now (5xx) is retried, not dropped', async
   fake.replyWith(() => undefined);
   plugin.onunload();
 });
+
+test('an edit pending when its file goes is dropped or follows it, quietly', async () => {
+  const root = join(dir, 'vault6');
+  await fs.mkdir(root);
+  fake.answerWith(makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex));
+  const vault = fake.makeApp({ 'a.md': 'a\n', 'b.md': 'b\n' });
+  const plugin = new VaultMirror(vault.app);
+  await plugin.onload();
+  /** @param {string} p */
+  const there = p => fs.readFile(join(root, p), 'utf8').catch(() => undefined);
+  await until(async () => (await there('b.md')) === 'b\n');
+  const before = fake.notices.length;
+
+  vault.modify('a.md', 'a\nedited\n');
+  vault.remove('a.md');
+  vault.modify('b.md', 'b\nedited\n');
+  vault.rename('b.md', 'c.md');
+  await until(async () => (await there('c.md')) === 'b\nedited\n');
+  await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual((await fs.readdir(root)).sort(), ['c.md']);
+  assert.deepEqual(fake.notices.slice(before), []);
+  assert.equal(plugin.failing, false);
+  plugin.onunload();
+});
