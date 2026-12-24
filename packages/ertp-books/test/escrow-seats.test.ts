@@ -12,6 +12,7 @@ import {
   initGnuCashSchema,
   makeEscrows,
   openIssuerKit,
+  type Side,
   type SqlDatabase,
 } from '../src/index.js';
 import { mockMakeGuid } from '../src/guids.js';
@@ -489,4 +490,17 @@ test('escrows conserve each commodity', async t => {
   t.deepEqual(alice.getBalances(), [400n, 3n]);
   t.deepEqual(bob.getBalances(), [300n, 7n]);
   t.is(books.held('usdc'), 300n);
+});
+
+test('a seat is only a or b', t => {
+  const { books } = makeScenario(t);
+  const { a } = books.escrows.makeEscrow(
+    books.amount('usdc', 300n),
+    books.amount('stock', 3n),
+  );
+  const seat = books.escrows.describeSeat(a);
+  if (!seat) throw Error('not a seat');
+  t.throws(() => books.escrows.provideSeat(seat.escrowGuid, 'c' as Side), {
+    message: 'no side c',
+  });
 });

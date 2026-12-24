@@ -187,6 +187,7 @@ export const makeEscrows = ({
   };
 
   const provideSeat = (escrowGuid: Guid, side: Side): EscrowSeat => {
+    if (side !== 'a' && side !== 'b') throw Error(`no side ${side}`);
     const key = `${escrowGuid}:${side}`;
     const existing = seats.get(key);
     if (existing) return existing;
