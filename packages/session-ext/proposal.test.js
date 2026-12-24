@@ -40,6 +40,10 @@ test('refuses a link it cannot use, naming parts but not the key', () => {
       /^Error: link: https, or http on loopback$/,
     ],
     [
+      `http://[::1]:8788/api#key=${KEY}`,
+      /^Error: link: https, or http on loopback$/,
+    ],
+    [
       link('site=https%3A%2F%2Fwww.example%2F&label=E&cookie=sid'),
       /^Error: key: missing or malformed$/,
     ],

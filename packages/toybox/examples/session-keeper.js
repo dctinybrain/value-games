@@ -96,7 +96,8 @@ export const checkSite = ({ site, cookies, label, domain }, layout) => {
   const url = new URL(site);
   if (domain !== undefined && !cookieDomain(url.hostname, domain))
     throw Error("domain: the site's host or a parent of it, with a dot");
-  const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  // as the extension takes it: [::1] is not among its host permissions
+  const loopback = ['127.0.0.1', 'localhost'].includes(url.hostname);
   if (!(url.protocol === 'https:' || (url.protocol === 'http:' && loopback)))
     throw Error('site: https, or http on loopback');
   if (url.username || url.password || url.hash)

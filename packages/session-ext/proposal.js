@@ -29,7 +29,8 @@
 const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
 /** A door's key: a swiss number. */
 const KEY = /^[0-9A-Za-z_-]{16,128}$/;
-const LOOPBACK = ['127.0.0.1', 'localhost', '[::1]'];
+/** Loopback hosts the manifest's optional_host_permissions name, so only these. */
+const LOOPBACK = ['127.0.0.1', 'localhost'];
 /**
  * A label: no control or format characters, so no line breaks and no
  * bidi overrides to disguise what it names.

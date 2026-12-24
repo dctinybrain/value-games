@@ -167,6 +167,7 @@ test('a site refuses a descriptor whose layout leaves out or adds a cookie', () 
     'http://bookmarks.example/',
     'ftp://x/',
     'https://u:p@x/',
+    'http://[::1]:9/',
   ])
     assert.throws(
       () => keeper.site('s', { ...descriptor, site }, { store, layout }),
