@@ -483,3 +483,36 @@ test('an edit that got a 5xx during a resync that ended clean is still retried',
   fake.replyWith(() => undefined);
   plugin.onunload();
 });
+
+test('one 5xx after a long gap does not drop a backlog item', async () => {
+  const root = join(dir, 'vault14');
+  await fs.mkdir(root);
+  fake.answerWith(makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex));
+  const vault = fake.makeApp({});
+  // one 5xx two days ago, then Obsidian was closed
+  const since = Date.now() - 2 * 24 * 60 * 60_000;
+  vault.app.data.backlog = [{ op: 'delete', path: 'a.md', since, fails: 1 }];
+  fake.requests.length = 0;
+  const before = fake.notices.length;
+  fake.replyWith(req =>
+    req.op === 'delete' ? { status: 500, text: '{"error":"EIO"}' } : undefined,
+  );
+  const plugin = new VaultMirror(vault.app);
+  // retries slow enough to look between them
+  plugin.retryMs = plugin.delay = 400;
+  await plugin.onload();
+  const deletes = () => fake.requests.filter(r => r.op === 'delete').length;
+  await until(() => deletes() >= 1);
+  await plugin.saving;
+  assert.equal(plugin.backlog.length, 1, 'kept after its 2nd 5xx');
+  assert.deepEqual(vault.app.data.backlog, [
+    { op: 'delete', path: 'a.md', since, fails: 2 },
+  ]);
+  await until(() => !plugin.backlog.length);
+  assert.equal(deletes(), 2, 'dropped at its 3rd');
+  assert.ok(
+    fake.notices.slice(before).some(n => /gave up on delete a.md/.test(n)),
+  );
+  fake.replyWith(() => undefined);
+  plugin.onunload();
+});

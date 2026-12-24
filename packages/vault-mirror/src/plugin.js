@@ -18,8 +18,12 @@ const TEXT = new Set(['md', 'txt', 'canvas', 'json', 'css', 'js', 'csv']);
 const DEBOUNCE_MS = 1500;
 const RETRY_MS = 10_000;
 const RETRY_MAX_MS = 5 * 60_000;
-/** how long a delete or rename may keep getting a 5xx before it's dropped */
+/**
+ * A delete or rename that keeps getting a 5xx is dropped after this long,
+ * and this many of them, so one 5xx after a long gap doesn't drop it.
+ */
 const GIVE_UP_MS = 24 * 60 * 60_000;
+const GIVE_UP_FAILS = 3;
 
 /** @param {TFile} f */
 const isText = f => TEXT.has(f.extension);
@@ -196,18 +200,20 @@ export default class VaultMirror extends Plugin {
   async flush() {
     while (this.backlog.length) {
       const item = this.backlog[0];
-      // since: when it first got a 5xx, saved with it
-      const { since, ...req } = item;
+      // since: when it first got a 5xx; fails: how many; saved with it
+      const { since, fails, ...req } = item;
       try {
         await this.post(req);
       } catch (e) {
         if (e instanceof NotNow) {
           const t = this.now();
-          if (typeof since !== 'number') {
-            item.since = t;
+          const n = (Number(fails) || 0) + 1;
+          const first = typeof since === 'number' ? since : t;
+          if (t - first <= GIVE_UP_MS || n < GIVE_UP_FAILS) {
+            Object.assign(item, { since: first, fails: n });
             this.save();
+            throw e;
           }
-          if (typeof since !== 'number' || t - since <= GIVE_UP_MS) throw e;
           new Notice(
             `vault-mirror: gave up on ${req.op} ${req.path ?? req.from} after a day of failures: ${e.message}`,
           );
