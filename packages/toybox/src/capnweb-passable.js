@@ -731,6 +731,17 @@ const plainBuilder = asCapnwebBuilder(makePassableBuilder({}));
 const IDENT = /^[a-zA-Z_$][\w$]*$/;
 
 /**
+ * A property name in Justin: `["__proto__"]`, since `__proto__:` and
+ * `"__proto__":` would set the prototype.
+ *
+ * @param {string} name
+ */
+const justinName = name => {
+  if (name === '__proto__') return '["__proto__"]';
+  return IDENT.test(name) ? name : stringify(name);
+};
+
+/**
  * A builder of Justin source for passables, as `decodeToJustin` makes
  * for smallcaps. References come out as `capnweb.export(id)` and the
  * like.
@@ -752,17 +763,25 @@ export const justinBuilder = harden({
   },
   makeList: items => `[${items.join(',')}]`,
   makeRecord: pairs =>
-    `{${pairs.map(([k, v]) => `${IDENT.test(k) ? k : stringify(k)}:${v}`).join(',')}}`,
+    `{${pairs.map(([k, v]) => `${justinName(k)}:${v}`).join(',')}}`,
   makeTagged: (tag, payload) => `makeTagged(${stringify(tag)},${payload})`,
-  makeSymbol: name =>
-    name.startsWith('@@')
-      ? `Symbol.${name.slice(2)}`
-      : `Symbol.for(${stringify(name)})`,
+  makeSymbol: name => {
+    const sym =
+      passableSymbolForName(name) ?? Fail`not a passable symbol: ${q(name)}`;
+    const key = Symbol.keyFor(sym);
+    if (key !== undefined) return `Symbol.for(${stringify(key)})`;
+    // well known, so passableSymbolForName checked that Symbol has it
+    const wellKnown = name.slice(2);
+    IDENT.test(wellKnown) || Fail`not a well known symbol: ${q(name)}`;
+    return `Symbol.${wellKnown}`;
+  },
   makeByteArray: base64 => `capnweb.bytes(${stringify(base64)})`,
-  makeError: (name, message, props) =>
-    props.length
-      ? `${name}(${stringify(message)},{${props.map(([k, v]) => `${k}:${v}`).join(',')}})`
-      : `${name}(${stringify(message)})`,
+  makeError: (name, message, props) => {
+    getErrorConstructor(name) ?? Fail`not a passable error: ${q(name)}`;
+    return props.length
+      ? `${name}(${stringify(message)},{${props.map(([k, v]) => `${justinName(k)}:${v}`).join(',')}})`
+      : `${name}(${stringify(message)})`;
+  },
   makeExport: id => `capnweb.export(${id})`,
   makePromise: id => `capnweb.promise(${id})`,
   makeImport: (id, path, args) =>

@@ -437,3 +437,25 @@ test('the same decoding, built as Justin', () => {
     '[capnweb.export(1),capnweb.promise(2),capnweb.import(3),Symbol.asyncIterator]',
   );
 });
+
+test('Justin from untrusted names is still just data', () => {
+  const J = asCapnwebBuilder(justinBuilder);
+  assert.throws(
+    () =>
+      decodeFromCapnweb(
+        { '#symbol': '@@iterator, globalThis.pwned = 1, Symbol.iterator' },
+        J,
+      ),
+    /well known symbol/,
+  );
+  assert.equal(
+    decodeFromCapnweb(encode(Symbol.for('@@x')), J),
+    'Symbol.for("@@x")',
+  );
+  const proto = decodeFromCapnweb({ '!__proto__': 1, 'a b': 2 }, J);
+  assert.equal(proto, '{["__proto__"]:1,"a b":2}');
+  const made = (0, eval)(`(${proto})`);
+  assert.equal(Object.getPrototypeOf(made), Object.prototype);
+  assert.equal(made.__proto__, 1, 'its own __proto__');
+  assert.ok(Object.hasOwn(made, '__proto__'));
+});
