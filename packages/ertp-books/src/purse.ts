@@ -126,7 +126,8 @@ export const makePurseFactory = ({
     ensurePurse,
     makeNewPurse,
     openPurse,
-    purseGuids,
-    depositFacetGuids,
+    purseGuidOf: (purse: unknown) => purseGuids.get(purse as AccountPurse),
+    depositFacetGuidOf: (depositFacet: unknown) =>
+      depositFacetGuids.get(depositFacet as object),
   };
 };

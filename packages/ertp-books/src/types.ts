@@ -66,9 +66,10 @@ export type AccountPurseAccess = {
 export type IssuerKitForCommodity = {
   kit: NatIssuerKit;
   accounts: AccountPurseAccess;
-  purseGuids: WeakMap<AccountPurse, Guid>;
-  /** each purse's deposit facet, by the purse's account */
-  depositFacetGuids: WeakMap<object, Guid>;
+  /** the account behind one of this kit's purses; `undefined` for others */
+  purseGuidOf: (purse: unknown) => Guid | undefined;
+  /** the account behind one of this kit's purses' deposit facets; `undefined` for others */
+  depositFacetGuidOf: (depositFacet: unknown) => Guid | undefined;
   payments: PaymentAccess;
   mintInfo: MintInfoAccess;
 };

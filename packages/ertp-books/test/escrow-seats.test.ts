@@ -98,7 +98,7 @@ const openBooks = ({
     },
     accountOfDepositFacet: (depositFacet, commodityGuid) => {
       const accountGuid =
-        provideKit(commodityGuid).depositFacetGuids.get(depositFacet);
+        provideKit(commodityGuid).depositFacetGuidOf(depositFacet);
       if (!accountGuid) throw Error('not a deposit facet of that brand');
       return accountGuid;
     },
@@ -325,7 +325,7 @@ test('an escrow outlives a restart between the two offers', async t => {
   );
   await alice.trade(a);
   const seatB = one.escrows.describeSeat(b);
-  const alicePayout = one.kits.stock.depositFacetGuids.get(alice.payout);
+  const alicePayout = one.kits.stock.depositFacetGuidOf(alice.payout);
   if (!seatB || !alicePayout) throw Error('the books lost the seat or facet');
 
   const two = restart();

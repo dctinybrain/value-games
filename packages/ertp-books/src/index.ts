@@ -185,8 +185,8 @@ const makeIssuerKitForCommodity = ({
     ensurePurse,
     makeNewPurse,
     openPurse,
-    purseGuids,
-    depositFacetGuids,
+    purseGuidOf,
+    depositFacetGuidOf,
   } = makePurseFactory({
     db,
     commodityGuid,
@@ -358,8 +358,8 @@ const makeIssuerKitForCommodity = ({
   return freeze({
     kit,
     accounts,
-    purseGuids,
-    depositFacetGuids,
+    purseGuidOf,
+    depositFacetGuidOf,
     payments,
     mintInfo,
   });
@@ -391,7 +391,7 @@ export const createIssuerKit = (
   const commodityGuid = makeGuid();
   createCommodityRow({ db, guid: commodityGuid, commodity });
   const { sealer, unsealer } = makeSealerUnsealerPair();
-  const { kit, purseGuids, payments, mintInfo } = makeIssuerKitForCommodity({
+  const { kit, purseGuidOf, payments, mintInfo } = makeIssuerKitForCommodity({
     db,
     commodityGuid,
     makeGuid,
@@ -401,13 +401,13 @@ export const createIssuerKit = (
   });
   const purses = zone.exo('PurseGuids', {
     getGuid: (purse: unknown) => {
-      const guid = purseGuids.get(purse as AccountPurse);
+      const guid = purseGuidOf(purse);
       if (!guid) throw new Error('unknown purse');
       return guid;
     },
     getGuidFromSealed: (sealedPurse: unknown) => {
       const purse = unsealer.unseal(sealedPurse) as AccountPurse;
-      const guid = purseGuids.get(purse);
+      const guid = purseGuidOf(purse);
       if (!guid) throw new Error('unknown sealed purse');
       return guid;
     },
