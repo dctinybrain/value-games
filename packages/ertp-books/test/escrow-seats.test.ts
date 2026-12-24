@@ -152,7 +152,10 @@ const makeScenario = (t: ExecutionContext, faults: Faults = {}) => {
   };
   const restart = () =>
     openBooks({ db, transact, commodities, makeGuid, nowMs, faults });
-  return { books: restart(), restart };
+  const countAccounts = () =>
+    db.prepare<[], { n: number }>('SELECT count(*) AS n FROM accounts').get()
+      ?.n;
+  return { books: restart(), restart, countAccounts };
 };
 
 /**
@@ -505,4 +508,15 @@ test('a seat is only a or b', t => {
   t.throws(() => books.escrows.provideSeat(seat.escrowGuid, 'c' as Side), {
     message: 'no side c',
   });
+});
+
+test('an escrow with a foreign brand makes no holdings', t => {
+  const { books, countAccounts } = makeScenario(t);
+  const before = countAccounts();
+  const foreign = freeze({ brand: freeze({}) as Brand<'nat'>, value: 3n });
+  t.throws(
+    () => books.escrows.makeEscrow(books.amount('usdc', 300n), foreign),
+    { message: 'not a brand of these books' },
+  );
+  t.is(countAccounts(), before);
 });

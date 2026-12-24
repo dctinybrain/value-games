@@ -269,18 +269,24 @@ export const makeEscrows = ({
    */
   const makeEscrow = (give: NatAmount, want: NatAmount) => {
     const sides = { a: give, b: want };
-    const escrowGuid = makeGuid();
-    const row: Record<string, string> = {};
-    for (const side of ['a', 'b'] as const) {
-      const { brand, value } = sides[side];
+    // check both sides before making either's holding
+    for (const { value } of [give, want]) {
       if (typeof value !== 'bigint' || value <= 0n) {
         throw Error('amount value must be a positive bigint');
       }
-      const commodity = commodityOfBrand(brand);
+    }
+    const commodities = {
+      a: commodityOfBrand(give.brand),
+      b: commodityOfBrand(want.brand),
+    };
+    const escrowGuid = makeGuid();
+    const row: Record<string, string> = {};
+    for (const side of ['a', 'b'] as const) {
+      const commodity = commodities[side];
       const holding = makeHolding(commodity);
       Object.assign(row, {
         [`${side}_commodity`]: commodity,
-        [`${side}_value`]: `${value}`,
+        [`${side}_value`]: `${sides[side].value}`,
         [`${side}_holding`]: holding,
       });
     }
