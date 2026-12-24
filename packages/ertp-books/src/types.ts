@@ -22,7 +22,11 @@ export type CommoditySpec = {
 export type CreateIssuerConfig = {
   db: SqlDatabase;
   commodity: CommoditySpec;
-  /** where the commodity's kinds and stores go, in a sub-zone of their own */
+  /**
+   * where the commodity's kinds and stores go, in a sub-zone of their own.
+   * Its holder can reach the mint and redefine the kinds, so pass a zone no
+   * other code holds, such as a sub-zone of the host's own.
+   */
   zone: Zone;
   /**
    * Injected GUID generator to avoid ambient randomness and preserve ocap discipline.
@@ -37,7 +41,11 @@ export type CreateIssuerConfig = {
 export type OpenIssuerConfig = {
   db: SqlDatabase;
   commodityGuid: Guid;
-  /** where the commodity's kinds and stores go, in a sub-zone of their own */
+  /**
+   * where the commodity's kinds and stores go, in a sub-zone of their own.
+   * Its holder can reach the mint and redefine the kinds, so pass a zone no
+   * other code holds, such as a sub-zone of the host's own.
+   */
   zone: Zone;
   /**
    * Injected GUID generator to avoid ambient randomness and preserve ocap discipline.

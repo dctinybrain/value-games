@@ -64,11 +64,19 @@ const openBooks = ({
   nowMs: () => number;
   faults: Faults;
 }) => {
+  // the kits and the escrows each get a zone no other code holds
+  const booksZone = zone.subZone('books');
   const kitsByGuid = new Map<Guid, IssuerKitForCommodity>();
   const provideKit = (commodityGuid: Guid) => {
     let kit = kitsByGuid.get(commodityGuid);
     if (!kit) {
-      kit = openIssuerKit({ db, commodityGuid, makeGuid, nowMs, zone });
+      kit = openIssuerKit({
+        db,
+        commodityGuid,
+        makeGuid,
+        nowMs,
+        zone: booksZone,
+      });
       kitsByGuid.set(commodityGuid, kit);
     }
     return kit;
@@ -172,7 +180,7 @@ const makeScenario = (t: ExecutionContext, faults: Faults = {}) => {
         commodity: { namespace: 'COMMODITY', mnemonic },
         makeGuid,
         nowMs,
-        zone,
+        zone: zone.subZone('books'),
       }).commodityGuid;
     return { usdc: createCommodity('USDC'), stock: createCommodity('STOCK') };
   })();

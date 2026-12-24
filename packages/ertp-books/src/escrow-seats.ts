@@ -67,7 +67,8 @@ const ensureEscrowTable = (db: SqlDatabase) =>
  *   if it throws; `fn` can't await. On better-sqlite3,
  *   `fn => db.transaction(fn)()`; in a Durable Object,
  *   `fn => ctx.storage.transactionSync(fn)`.
- * @param zone - the escrows' own zone, which keeps the seats
+ * @param zone - the escrows' own zone, which keeps the seats; no other
+ *   code may hold it, since its holder can redefine the seats
  * @param commodityOfBrand - which of the ledger's commodities a brand
  *   is; throws for a foreign brand
  * @param issuerOf - the issuer and brand of a commodity; no mint

@@ -52,7 +52,13 @@ test('a purse and a payment kept in a durable zone work after a restart', t => {
   {
     const zone = startVat(kv);
     const kit = createIssuerKit(
-      harden({ db, commodity, makeGuid, nowMs: makeTestClock(), zone }),
+      harden({
+        db,
+        commodity,
+        makeGuid,
+        nowMs: makeTestClock(),
+        zone: zone.subZone('books'),
+      }),
     );
     ({ commodityGuid } = kit);
     const bucks = (value: bigint): NatAmount =>
@@ -67,7 +73,13 @@ test('a purse and a payment kept in a durable zone work after a restart', t => {
 
   const zone = startVat(kv);
   const { kit } = openIssuerKit(
-    harden({ db, commodityGuid, makeGuid, nowMs: makeTestClock(), zone }),
+    harden({
+      db,
+      commodityGuid,
+      makeGuid,
+      nowMs: makeTestClock(),
+      zone: zone.subZone('books'),
+    }),
   );
   const kept: MapStore<string, any> = zone.mapStore('kept');
   const purse: Purse<'nat'> = kept.get('purse');
@@ -94,7 +106,7 @@ test('a renamed commodity keeps its purses and brand after a restart', t => {
         commodity: harden({ namespace: 'COMMODITY', mnemonic: 'BUCKS' }),
         makeGuid,
         nowMs: makeTestClock(),
-        zone,
+        zone: zone.subZone('books'),
       }),
     );
     ({ commodityGuid } = kit);
@@ -114,7 +126,13 @@ test('a renamed commodity keeps its purses and brand after a restart', t => {
 
   const zone = startVat(kv);
   const { kit } = openIssuerKit(
-    harden({ db, commodityGuid, makeGuid, nowMs: makeTestClock(), zone }),
+    harden({
+      db,
+      commodityGuid,
+      makeGuid,
+      nowMs: makeTestClock(),
+      zone: zone.subZone('books'),
+    }),
   );
   const kept: MapStore<string, any> = zone.mapStore('kept');
   t.is(kept.get('brand'), kit.brand, 'the same brand');
@@ -141,7 +159,7 @@ test('an account has one purse, across opens and restarts', t => {
         commodity: harden({ namespace: 'COMMODITY', mnemonic: 'BUCKS' }),
         makeGuid,
         nowMs: makeTestClock(),
-        zone,
+        zone: zone.subZone('books'),
       }),
     );
     ({ commodityGuid } = kit);
@@ -153,7 +171,13 @@ test('an account has one purse, across opens and restarts', t => {
   const zone = startVat(kv);
   const before = countKeys();
   const { accounts, purseGuidOf } = openIssuerKit(
-    harden({ db, commodityGuid, makeGuid, nowMs: makeTestClock(), zone }),
+    harden({
+      db,
+      commodityGuid,
+      makeGuid,
+      nowMs: makeTestClock(),
+      zone: zone.subZone('books'),
+    }),
   );
   t.is(countKeys(), before, 'opening the kit again stores nothing new');
   const kept = zone.mapStore<string, object>('kept').get('purse');
@@ -176,7 +200,7 @@ test("the kit answers no for objects it never made, and doesn't export them", as
       commodity: harden({ namespace: 'COMMODITY', mnemonic: 'BUCKS' }),
       makeGuid: mockMakeGuid(),
       nowMs: makeTestClock(),
-      zone,
+      zone: zone.subZone('books'),
     }),
   );
   const { purseGuidOf, depositFacetGuidOf } = openIssuerKit(
@@ -185,7 +209,7 @@ test("the kit answers no for objects it never made, and doesn't export them", as
       commodityGuid: kit.commodityGuid,
       makeGuid: mockMakeGuid(),
       nowMs: makeTestClock(),
-      zone,
+      zone: zone.subZone('books'),
     }),
   );
   const stranger = Far('Stranger', {});

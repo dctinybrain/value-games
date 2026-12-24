@@ -72,13 +72,15 @@ return freeze({
 
 The `zone` parameter is a [toybox](../../toybox) zone: where the kit defines its kinds and keeps its stores, each commodity in a sub-zone of its own (`zone.subZone(commodityGuid)`).
 
+The zone is the books' authority, not only their storage. Its kinds' tags and stores' names are fixed, so whoever holds it can define the kinds again with methods of their own, read the stores, and reach the mint. Pass a zone that no other code holds: a sub-zone, under a label nothing else uses, of a zone only the host holds.
+
 ```js
 const kit = createIssuerKit({
   db,
   commodity,
   makeGuid,
   nowMs,
-  zone, // a heap zone in tests; a vat's durable zone in toybox
+  zone: vatZone.subZone('books'), // the books' alone; a heap zone in tests
 });
 ```
 
