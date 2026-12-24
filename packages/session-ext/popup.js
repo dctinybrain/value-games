@@ -2,7 +2,7 @@
  * @file the edge for sending: holds chrome.cookies, chrome.storage, fetch,
  * and the clock, narrows each to one use, and hands those to proposal.js.
  */
-import { keyIcon } from './hashicon.js';
+import { proposalIcon } from './hashicon.js';
 import {
   cookiesFor,
   refusal,
@@ -70,6 +70,6 @@ for (const p of proposals) {
     textContent: `Send ${siteName(p)}`,
   });
   button.onclick = () => sendIt(p);
-  li.append(await keyIcon(document, crypto.subtle, p.key), button);
+  li.append(await proposalIcon(document, crypto.subtle, p), button);
   $('sites').append(li);
 }

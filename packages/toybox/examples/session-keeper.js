@@ -184,6 +184,34 @@ export const proposalFragment = (key, { site, cookies, label, domain }) => {
   return `#${params}`;
 };
 
+/**
+ * The text a proposal's hashicon is drawn from: SHA-256 of it picks the
+ * picture the extension shows, so the app's page draws its own from the
+ * same text, to match. Mirrors proposalText in
+ * packages/session-ext/hashicon.js, whose tests hold the two the same.
+ *
+ * @param {string} endpoint the session endpoint's URL
+ * @param {string} key
+ * @param {Descriptor} descriptor
+ */
+export const proposalText = (
+  endpoint,
+  key,
+  { site, cookies, label, domain },
+) => {
+  const url = new URL(endpoint);
+  url.hash = '';
+  return JSON.stringify([
+    'session-ext proposal 1',
+    url.href,
+    new URL(site).href,
+    domain ?? '',
+    [...cookies].sort(),
+    label,
+    key,
+  ]);
+};
+
 /** @type {BuildRootObject<{ entropy: Remote }>} */
 export const buildRootObject = ({ E, Far, M, zone }, { entropy }) => {
   /** @type {MapStore<string, SiteState>} each site, by name */

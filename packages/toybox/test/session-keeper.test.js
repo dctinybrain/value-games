@@ -11,7 +11,10 @@ import {
   cookieRefusal,
   entriesFor,
   proposalFragment,
+  proposalText,
 } from '../examples/session-keeper.js';
+import { proposalText as extensionText } from '../../session-ext/hashicon.js';
+import { parseProposal } from '../../session-ext/proposal.js';
 import { makeMemoryVatstore as makeKv } from './memory-vatstore.js';
 
 /** @import { SqlDatabase } from '../src/types.js' */
@@ -114,6 +117,33 @@ test("a proposal names the cookies' domain, if it's a parent of the site's host"
     cookieDomain('127.0.0.1', '0.0.1'),
     false,
     'an IP address has no parent',
+  );
+});
+
+test("a proposal's text, for its hashicon, is the extension's, for the link it makes", () => {
+  const endpoint = 'http://127.0.0.1:8788/api/session';
+  const www = {
+    ...descriptor,
+    site: 'https://www.bookmarks.example/',
+    domain: 'bookmarks.example',
+  };
+  const key = 'k'.repeat(32);
+  const text = proposalText(endpoint, key, www);
+  assert.equal(
+    extensionText(parseProposal(endpoint + proposalFragment(key, www))),
+    text,
+  );
+  assert.equal(
+    proposalText(`${endpoint}#old`, key, {
+      ...www,
+      cookies: ['csrf', 'sid'],
+    }),
+    text,
+    'no fragment; cookies in any order',
+  );
+  assert.notEqual(
+    proposalText('https://attacker.example/api/session', key, www),
+    text,
   );
 });
 

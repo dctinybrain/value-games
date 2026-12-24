@@ -1,10 +1,14 @@
 /**
- * @file A hashicon: a picture of a key's hash, so two pages can show
- * they hold the same key without showing it. The app's owner page and
- * this extension each draw one from SHA-256 of a proposal's key.
+ * @file A hashicon: a picture of a proposal's hash, so two pages can show
+ * they hold the same proposal without showing its key. The app's owner
+ * page and this extension each draw one from SHA-256 of the proposal's
+ * text (proposalText, below): the endpoint, the site, and what's read
+ * there, as well as the key, so a link with the app's key and another
+ * endpoint draws another picture.
  *
- * diigo-cache embeds this function's source in its owner page, from a
- * copy its tests hold identical to this file: change both.
+ * diigo-cache embeds this file's functions in its owner page, from a
+ * copy its tests hold identical to this file: change both. toybox's
+ * examples/session-keeper.js mirrors proposalText, for apps to use.
  */
 
 /**
@@ -47,7 +51,7 @@ export const hashicon = (doc, bytes) => {
     width: 40,
     height: 40,
     role: 'img',
-    'aria-label': 'a robot face drawn from the key',
+    'aria-label': 'a robot face drawn from the proposal',
   });
   /** @param {string} name @param {Record<string, string | number>} attrs */
   const add = (name, attrs) => svg.append(el(name, attrs));
@@ -140,17 +144,36 @@ export const hashicon = (doc, bytes) => {
 };
 
 /**
- * The hashicon of a proposal's key: SHA-256 of its text, drawn.
+ * A proposal's parts as one text, the hashicon's input: JSON of a tag,
+ * the endpoint (no fragment), the site, the cookies' domain (or ""), the
+ * cookie names sorted, the label, and the key. Self-contained, so a page
+ * can embed its source.
+ *
+ * @param {{ endpoint: string, site: string, domain?: string, cookies: string[], label: string, key: string }} p
+ */
+export const proposalText = ({ endpoint, site, domain, cookies, label, key }) =>
+  JSON.stringify([
+    'session-ext proposal 1',
+    endpoint,
+    site,
+    domain ?? '',
+    [...cookies].sort(),
+    label,
+    key,
+  ]);
+
+/**
+ * The hashicon of a proposal: SHA-256 of its text, drawn.
  *
  * @template {SvgNode} N
  * @param {{ createElementNS(ns: string, name: string): N }} doc a document
  * @param {Pick<SubtleCrypto, 'digest'>} subtle
- * @param {string} key
+ * @param {Parameters<typeof proposalText>[0]} p
  */
-export const keyIcon = async (doc, subtle, key) =>
+export const proposalIcon = async (doc, subtle, p) =>
   hashicon(
     doc,
     new Uint8Array(
-      await subtle.digest('SHA-256', new TextEncoder().encode(key)),
+      await subtle.digest('SHA-256', new TextEncoder().encode(proposalText(p))),
     ),
   );
