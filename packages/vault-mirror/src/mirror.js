@@ -36,19 +36,30 @@ export const makeTree = (root, fs) => {
     return join(root, rel);
   };
   let tmp = 0;
-  /** @param {string} full @param {Uint8Array | string} data */
+  /**
+   * Write beside `full`, under a dot name the manifest skips, then rename;
+   * on failure, remove what was written.
+   *
+   * @param {string} full
+   * @param {Uint8Array | string} data
+   */
   const writeAtomic = async (full, data) => {
     await fs.mkdir(dirname(full), { recursive: true });
     tmp += 1;
-    const t = `${full}.vault-mirror-${tmp}`;
-    await fs.writeFile(t, data);
-    await fs.rename(t, full);
+    const t = join(dirname(full), `.vault-mirror-${process.pid}-${tmp}`);
+    try {
+      await fs.writeFile(t, data, { flag: 'wx' });
+      await fs.rename(t, full);
+    } catch (e) {
+      await fs.rm(t, { force: true });
+      throw e;
+    }
   };
   /** @param {string} dir @returns {AsyncGenerator<string>} */
   async function* walk(dir) {
     for (const ent of await fs.readdir(dir, { withFileTypes: true })) {
       const full = join(dir, ent.name);
-      if (dir === root && ent.name === '.git') continue;
+      if (ent.name.startsWith('.')) continue;
       if (ent.isDirectory()) yield* walk(full);
       else if (ent.isFile()) yield relative(root, full).split(sep).join('/');
     }

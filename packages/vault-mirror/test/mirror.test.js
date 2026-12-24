@@ -15,9 +15,11 @@ const { diffOp, textSha256 } = await import('../src/patch.js');
 const sha256Hex = b => createHash('sha256').update(b).digest('hex');
 
 const setup = async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), 'vault-mirror-'));
+  const parent = await fs.mkdtemp(join(tmpdir(), 'vault-mirror-'));
+  const root = join(parent, 'vault');
+  await fs.mkdir(root);
   const mirror = makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex);
-  return { root, mirror };
+  return { parent, root, mirror };
 };
 
 test('put, edit, rename, delete, and manifest', async () => {
@@ -71,4 +73,17 @@ test('paths stay in the vault, and out of .git', async () => {
   await assert.rejects(mirror.handle({ op: 'chmod' }), /no such op/);
   await assert.rejects(mirror.handle({ op: 'hasOwnProperty' }), /no such op/);
   assert.deepEqual(await mirror.handle({ op: 'manifest' }), {});
+});
+
+test('writes land strictly inside the vault, and leave nothing when they fail', async () => {
+  const { parent, root, mirror } = await setup();
+  for (const path of ['.', 'a/..', './'])
+    await assert.rejects(mirror.handle({ op: 'put', path, text: 'x' }));
+  assert.deepEqual(await fs.readdir(parent), ['vault']);
+  await mirror.handle({ op: 'put', path: 'd/x.md', text: 'x' });
+  // a directory is in the way: the rename fails, and the temp file goes
+  await assert.rejects(mirror.handle({ op: 'put', path: 'd', text: 'y' }));
+  assert.deepEqual(await fs.readdir(root), ['d']);
+  assert.deepEqual(await fs.readdir(join(root, 'd')), ['x.md']);
+  assert.deepEqual(await fs.readdir(parent), ['vault']);
 });
