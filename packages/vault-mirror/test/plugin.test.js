@@ -268,3 +268,20 @@ test('an edit pending when its file goes is dropped or follows it, quietly', asy
   assert.equal(plugin.failing, false);
   plugin.onunload();
 });
+
+test('resyncs asked for at once run one at a time', async () => {
+  const root = join(dir, 'vault7');
+  await fs.mkdir(root);
+  fake.answerWith(makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex));
+  const vault = fake.makeApp({ 'a.md': 'a\n' });
+  const plugin = new VaultMirror(vault.app);
+  await plugin.onload();
+  await plugin.resync();
+  fake.requests.length = 0;
+  await Promise.all([plugin.resync(), plugin.resync(), plugin.resync()]);
+  assert.deepEqual(
+    fake.requests.map(r => r.op),
+    ['manifest', 'manifest'],
+  );
+  plugin.onunload();
+});

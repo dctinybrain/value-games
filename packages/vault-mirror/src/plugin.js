@@ -64,6 +64,10 @@ export default class VaultMirror extends Plugin {
   delay = RETRY_MS;
   /** @type {number | undefined} */
   retryTimer;
+  /** @type {Promise<void> | undefined} the resync under way */
+  syncing;
+  /** whether another resync was asked for while one ran */
+  syncAgain = false;
 
   async onload() {
     const { backlog, ...settings } = { url: '', ...(await this.loadData()) };
@@ -303,9 +307,26 @@ export default class VaultMirror extends Plugin {
   /**
    * Send the backlog, then each file whose hash the mirror doesn't have.
    * A file the mirror refuses is skipped; one it couldn't take now is
-   * retried later, after the rest.
+   * retried later, after the rest. One at a time: asked again meanwhile,
+   * it runs once more after.
    */
-  async resync() {
+  resync() {
+    if (this.syncing) {
+      this.syncAgain = true;
+      return this.syncing;
+    }
+    const loop = async () => {
+      do this.syncAgain = false;
+      while ((await this.syncOnce()) && this.syncAgain);
+    };
+    this.syncing = loop().finally(() => {
+      this.syncing = undefined;
+    });
+    return this.syncing;
+  }
+
+  /** One resync; whether it ended clean. */
+  async syncOnce() {
     try {
       await this.run(() => this.flush());
       /** @type {Record<string, string>} */
@@ -353,8 +374,10 @@ export default class VaultMirror extends Plugin {
           ? `vault-mirror: sent ${sent} file(s); the mirror refused ${refused.length}: ${refused.slice(0, 3).join(', ')}`
           : `vault-mirror: in sync; sent ${sent} file(s)`,
       );
+      return true;
     } catch (e) {
       this.trouble(e);
+      return false;
     }
   }
 }
