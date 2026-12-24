@@ -136,6 +136,16 @@ test('the cookies sent must be the ones asked for, named but not quoted when ref
     cookieRefusal(names, { sid: 'a; evil=1', csrf: 'b' }),
     'cookies: sid is malformed',
   );
+  for (const evil of ['a\r\nx-evil: 1', 'a\u0000', 'a\u007f'])
+    assert.equal(
+      cookieRefusal(names, { sid: evil, csrf: 'b' }),
+      'cookies: sid is malformed',
+    );
+  assert.equal(
+    cookieRefusal(names, { sid: '"quoted value"', csrf: 'a,b/c\\d' }),
+    undefined,
+    'a browser holds quotes, commas, and spaces',
+  );
   assert.match(String(cookieRefusal(names, ['a'])), /record/);
 });
 

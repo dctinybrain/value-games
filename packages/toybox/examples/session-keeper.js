@@ -61,8 +61,11 @@
 
 /** A cookie name: an HTTP token. */
 const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
-/** A cookie value, as a browser stores one: no space, `;`, `,`, `"`, or `\`. */
-const COOKIE_VALUE = /^[^\s;,"\\]{1,4096}$/;
+/**
+ * A cookie value, quoted or not, as a browser may hold one: no `;`, which
+ * would end it in a cookie header, and no control characters (CR, LF).
+ */
+const COOKIE_VALUE = /^[^;\p{Cc}]{1,4096}$/u;
 /** A time, ISO 8601 as `Date#toISOString()` makes it. */
 const ISO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?Z$/;
 
