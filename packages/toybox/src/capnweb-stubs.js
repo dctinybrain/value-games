@@ -23,6 +23,7 @@ import { Far } from '@endo/pass-style';
 import {
   asCapnwebBuilder,
   decodeFromCapnweb,
+  escapeName,
   makeEncodeToCapnweb,
   makePassableBuilder,
 } from './capnweb-passable.js';
@@ -33,7 +34,7 @@ import {
  * @import { CapData, Vref } from './vat/types.js';
  */
 
-const { fromEntries, getOwnPropertyNames, getPrototypeOf, hasOwn } = Object;
+const { fromEntries, getOwnPropertyNames, getPrototypeOf } = Object;
 const { isArray } = Array;
 
 /** The method a target answers to say which vref it stands for. */
@@ -66,12 +67,6 @@ const base64Of = v => {
 
 /** Bytes of unpadded base64. @param {string} b64 */
 const bytesOf = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-
-/** Names Cap'n Web's deserializer drops from an object. @param {string} name */
-const escapeName = name =>
-  /^[!#]/.test(name) || name in Object.prototype || name === 'toJSON'
-    ? `!${name}`
-    : name;
 
 /**
  * Stubs for one session's vrefs.
