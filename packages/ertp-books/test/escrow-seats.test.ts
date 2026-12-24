@@ -564,10 +564,14 @@ test('resume settles an escrow whose settle failed', async t => {
     throw Error('injected');
   };
   await t.throwsAsync(() => bob.trade(b), { message: 'injected' });
-  t.throws(() => books.escrows.resume(), {
+  const failed = t.throws(() => books.escrows.resume(), {
     instanceOf: AggregateError,
     message: 'escrows not settled',
   });
+  t.deepEqual(
+    failed.errors.map((e: Error) => [e.message, (e.cause as Error).message]),
+    [[`escrow ${seatA?.escrowGuid}`, 'injected']],
+  );
   t.is(a.getState(), 'open');
 
   delete faults.onRelease;

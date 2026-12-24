@@ -334,7 +334,8 @@ export const makeEscrows = ({
    *
    * @returns the escrows it settled
    * @throws an AggregateError of the escrows it could not settle, after
-   *   trying them all
+   *   trying them all: each an `Error('escrow <guid>')` whose `cause` is
+   *   why
    */
   const resume = () => {
     const rows = db
@@ -349,8 +350,8 @@ export const makeEscrows = ({
       try {
         settle(guid);
         settled.push(guid);
-      } catch (err) {
-        errors.push(err);
+      } catch (cause) {
+        errors.push(Error(`escrow ${guid}`, { cause }));
       }
     }
     if (errors.length) throw AggregateError(errors, 'escrows not settled');
