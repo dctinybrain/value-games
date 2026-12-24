@@ -249,8 +249,9 @@ export default class VaultMirror extends Plugin {
     if (this.retryTimer !== undefined || this.unloaded) return;
     this.retryTimer = window.setTimeout(() => {
       this.retryTimer = undefined;
-      // a resync under way schedules its own retry if it fails
-      if (!this.syncing) this.resync();
+      // mid-pass, this asks for one more pass after it: the pass may end
+      // clean without retrying what failed outside it
+      this.resync();
     }, this.delay);
     this.delay = Math.min(this.delay * 2, RETRY_MAX_MS);
   }

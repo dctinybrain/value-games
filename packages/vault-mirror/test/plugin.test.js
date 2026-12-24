@@ -444,3 +444,42 @@ test('"sent N" counts only files that went', async () => {
   );
   plugin.onunload();
 });
+
+test('an edit that got a 5xx during a resync that ended clean is still retried', async () => {
+  const root = join(dir, 'vault13');
+  await fs.mkdir(root);
+  const mirror = makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex);
+  // puts of the f files are slow, so the resync outlasts the edit's debounce
+  fake.answerWith({
+    handle: async req => {
+      if (req.op === 'put' && req.path.startsWith('f'))
+        await new Promise(r => setTimeout(r, 60));
+      return mirror.handle(req);
+    },
+  });
+  /** @type {Record<string, string>} */
+  const files = { 'a.md': 'a\n' };
+  for (let i = 0; i < 40; i += 1) files[`f${i}.md`] = `${i}\n`;
+  const vault = fake.makeApp(files);
+  const plugin = new VaultMirror(vault.app);
+  plugin.retryMs = plugin.delay = 50;
+  await plugin.onload();
+  await plugin.syncing;
+  for (let i = 0; i < 40; i += 1) await fs.rm(join(root, `f${i}.md`));
+  let once = true;
+  fake.replyWith(req => {
+    if (req.path !== 'a.md' || !once) return undefined;
+    once = false;
+    return { status: 500, text: '{"error":"EIO"}' };
+  });
+  plugin.retryNow();
+  await new Promise(r => setTimeout(r, 200));
+  // its send goes mid-pass, and gets the one 500
+  vault.modify('a.md', 'a\nedited\n');
+  /** @param {string} p */
+  const there = p => fs.readFile(join(root, p), 'utf8').catch(() => undefined);
+  await until(async () => (await there('a.md')) === 'a\nedited\n');
+  assert.equal(once, false);
+  fake.replyWith(() => undefined);
+  plugin.onunload();
+});
