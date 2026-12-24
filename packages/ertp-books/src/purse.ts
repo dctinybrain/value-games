@@ -61,13 +61,14 @@ export const makePurseFactory = ({
       const record = paymentRecords.get(payment);
       if (!record?.live) throw new Error('payment not live');
       Nat(record.amount);
-      record.live = false;
-      livePayments.delete(payment);
+      // the ledger first, so a payment stays live if its SQL throws
       transferRecorder.finalizeHold({
         txGuid: record.txGuid,
         holdingSplitGuid: record.holdingSplitGuid,
         toAccountGuid: accountGuid,
       });
+      record.live = false;
+      livePayments.delete(payment);
       return makeAmount(record.amount);
     };
     const withdraw = (amount: AmountLike) => {

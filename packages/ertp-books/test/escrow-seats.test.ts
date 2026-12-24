@@ -30,6 +30,8 @@ const otherKind = (kind: Kind): Kind => (kind === 'usdc' ? 'stock' : 'usdc');
 type Faults = {
   /** called as each refund or payout arrives, after the escrow let go of it; throw to fail it */
   onRelease?: () => void;
+  /** called as the escrows prepare each statement; throw to fail it */
+  onPrepare?: (sql: string) => void;
 };
 
 /**
@@ -72,8 +74,15 @@ const openBooks = ({
   };
   const openPurse = (commodityGuid: Guid, accountGuid: Guid) =>
     provideKit(commodityGuid).accounts.openAccountPurse(accountGuid);
+  const escrowDb: SqlDatabase = freeze({
+    exec: db.exec,
+    prepare: <P extends unknown[], R>(sql: string) => {
+      faults.onPrepare?.(sql);
+      return db.prepare<P, R>(sql);
+    },
+  });
   const escrows = makeEscrows({
-    db,
+    db: escrowDb,
     transact,
     zone: defaultZone,
     makeGuid,
@@ -519,4 +528,24 @@ test('an escrow with a foreign brand makes no holdings', t => {
     { message: 'not a brand of these books' },
   );
   t.is(countAccounts(), before);
+});
+
+test('an offer whose row update fails keeps its payment live', async t => {
+  const faults: Faults = {};
+  const { books } = makeScenario(t, faults);
+  const { alice, bob } = startTraders(books);
+  const { a } = books.escrows.makeEscrow(
+    books.amount('usdc', 300n),
+    books.amount('stock', 3n),
+  );
+  faults.onPrepare = sql => {
+    if (sql.includes('SET a_refund')) throw Error('injected');
+  };
+  await t.throwsAsync(() => alice.trade(a), { message: 'injected' });
+  t.deepEqual(alice.getBalances(), [1000n, 0n], 'the payment came back');
+  assertConserved(t, books, [alice, bob]);
+  delete faults.onPrepare;
+  t.is(await alice.trade(a), 'open');
+  t.deepEqual(alice.getBalances(), [700n, 0n]);
+  assertConserved(t, books, [alice, bob]);
 });

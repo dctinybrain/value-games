@@ -235,14 +235,15 @@ export const makeEscrows = ({
         // the state may have changed while we waited
         assertOpen(escrowGuid);
         if (getSide(escrowGuid, side).refund) throw Error('already offered');
-        // Settling is a transaction of its own: a payment's liveness is
-        // kept in memory, which a rollback of its deposit would not restore.
+        // A payment's liveness is kept in memory, which a rollback does
+        // not restore, so its deposit comes last, and settling is a
+        // transaction of its own.
         transact(() => {
-          openHolding(mine.commodity, mine.holding).deposit(payment);
           db.prepare(
             `UPDATE books_escrows SET ${side}_refund = ?, ${side}_payout = ?
              WHERE guid = ?`,
           ).run(refundAccount, payoutAccount, escrowGuid);
+          openHolding(mine.commodity, mine.holding).deposit(payment);
         });
         if (getSide(escrowGuid, other(side)).refund) settle(escrowGuid);
         return getState(escrowGuid);
