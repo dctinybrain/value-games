@@ -54,6 +54,9 @@
  * @property {Remote | undefined} after told `sessionSet(at)` after each set; its answer, a string, ends the summary
  * @property {string | undefined} key the door's swiss number, if it's open
  * @property {string | undefined} at when the session was last set, as the extension said
+ * @property {string[]} [written] the store keys that may hold the session,
+ *   under this layout or an earlier one; absent in a site kept before
+ *   there was this record, whose layout's keys are those
  */
 
 /** A cookie name: an HTTP token. */
@@ -209,15 +212,36 @@ export const buildRootObject = ({ E, Far, M, zone }, { entropy }) => {
     return run;
   };
 
+  /** @param {SiteState} state */
+  const writtenIn = ({ written, layout }) => written ?? Object.keys(layout);
+
+  /**
+   * Delete from `name`'s store each of `keys` it may have written; one
+   * that fails to go stays on record, for the next revoke.
+   *
+   * @param {string} name
+   * @param {string[]} keys
+   */
+  const forget = async (name, keys) => {
+    const { store } = sites.get(name);
+    for (const k of keys) {
+      if (await E(store).has(k)) await E(store).delete(k);
+      update(name, {
+        written: writtenIn(sites.get(name)).filter(w => w !== k),
+      });
+    }
+  };
+
   /** Close `name`'s door, and clear the session from its store. @param {string} name */
   const revoke = name => {
     const { key } = sites.get(name);
     if (key !== undefined && doors.has(key)) doors.delete(key);
     update(name, { key: undefined, at: undefined });
     return serially(name, async () => {
-      const { layout, store } = sites.get(name);
-      for (const k of Object.keys(layout))
-        if (await E(store).has(k)) await E(store).delete(k);
+      const state = sites.get(name);
+      await forget(name, [
+        ...new Set([...writtenIn(state), ...Object.keys(state.layout)]),
+      ]);
       // a set that finished meanwhile said when
       update(name, { at: undefined });
     });
@@ -276,11 +300,13 @@ export const buildRootObject = ({ E, Far, M, zone }, { entropy }) => {
     if (why) return json(400, { ok: false, error: why });
     if (typeof at !== 'string' || !ISO_TIME.test(at))
       return json(400, { ok: false, error: 'at: expected an ISO 8601 time' });
-    const written = await serially(name, async () => {
+    const done = await serially(name, async () => {
       // the door may have closed while this waited its turn
       if (sites.get(name).key !== key) return false;
       const { layout, store } = sites.get(name);
       for (const [k, v] of entriesFor(layout, cookies)) {
+        const was = writtenIn(sites.get(name));
+        if (!was.includes(k)) update(name, { written: [...was, k] });
         if (await E(store).has(k)) await E(store).set(k, v);
         else await E(store).init(k, v);
       }
@@ -288,7 +314,7 @@ export const buildRootObject = ({ E, Far, M, zone }, { entropy }) => {
       update(name, { at });
       return true;
     });
-    if (!written) return closed;
+    if (!done) return closed;
     const stored = `${descriptor.label} session stored`;
     if (!after) return json(200, { ok: true, summary: stored });
     try {
@@ -343,8 +369,9 @@ export const buildRootObject = ({ E, Far, M, zone }, { entropy }) => {
     /**
      * The site `name`, made if need be; on later calls (a boot vat calls
      * on each start), its descriptor, layout, store, and `after` hook are
-     * brought up to date. A changed descriptor closes the door, so the
-     * extension is asked to review the new one.
+     * brought up to date. A changed descriptor closes the door and clears
+     * the session, so the extension is asked to review the new one; a
+     * changed layout clears the store keys it no longer uses.
      *
      * @param {string} name
      * @param {Descriptor} descriptor
@@ -364,21 +391,34 @@ export const buildRootObject = ({ E, Far, M, zone }, { entropy }) => {
       if (!sites.has(name)) {
         sites.init(
           name,
-          harden({ descriptor: d, ...fixed, key: undefined, at: undefined }),
+          harden({
+            descriptor: d,
+            ...fixed,
+            key: undefined,
+            at: undefined,
+            written: [],
+          }),
         );
       } else {
-        const was = sites.get(name).descriptor;
+        const state = sites.get(name);
+        const was = state.descriptor;
         const same =
           was.site === d.site &&
           was.label === d.label &&
           was.domain === d.domain &&
           was.cookies.join(' ') === d.cookies.join(' ');
-        update(name, { descriptor: d, ...fixed });
-        if (!same) {
-          const { key } = sites.get(name);
-          if (key !== undefined && doors.has(key)) doors.delete(key);
-          update(name, { key: undefined });
-        }
+        update(name, { descriptor: d, ...fixed, written: writtenIn(state) });
+        // a failed delete stays in written, for the next revoke to retry
+        const ignore = () => {};
+        if (!same) revoke(name).catch(ignore);
+        else
+          serially(name, () => {
+            const now = sites.get(name);
+            const stale = writtenIn(now).filter(
+              k => !Object.hasOwn(now.layout, k),
+            );
+            return forget(name, stale);
+          }).catch(ignore);
       }
       if (!admins.has(name)) admins.init(name, makeSite(name));
       return admins.get(name);

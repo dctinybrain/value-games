@@ -258,7 +258,7 @@ test('revoking, at either end, closes the door and clears the session', async ()
   assert.equal((await ask(keeper, { key: second, cookies, at })).status, 403);
 });
 
-test('doors outlive a restart; a changed descriptor closes the door for review', async () => {
+test('doors outlive a restart; a changed descriptor closes the door for review, and clears the session', async () => {
   const kv = makeKv();
   const one = incarnate(kv);
   const key = keyIn(
@@ -288,7 +288,50 @@ test('doors outlive a restart; a changed descriptor closes the door for review',
     (await ask(three.keeper, { key, cookies: { sid: 's' }, at })).status,
     403,
   );
-  assert.notEqual(keyIn(await E(changed).fragment()), key);
+  const fresh = keyIn(await E(changed).fragment());
+  assert.notEqual(fresh, key);
+  const sent = await ask(three.keeper, {
+    key: fresh,
+    cookies: { sid: 's2' },
+    at,
+  });
+  assert.equal(sent.status, 200);
+  assert.deepEqual(three.store.entries(), [['cookie', 'sid=s2']]);
+});
+
+test('a changed layout clears the keys it no longer uses; a revoke clears them all', async () => {
+  const kv = makeKv();
+  const one = incarnate(kv);
+  const before = one.keeper.site('bookmarks', descriptor, {
+    store: one.store,
+    layout,
+  });
+  const key = keyIn(await E(before).fragment());
+  const cookies = { sid: 's', csrf: 'c' };
+  const at = '2026-11-17T15:00:00Z';
+  await ask(one.keeper, { key, cookies, at });
+
+  const two = incarnate(kv);
+  const site = two.keeper.site('bookmarks', descriptor, {
+    store: two.store,
+    layout: { cookie: ['sid', 'csrf'] },
+  });
+  assert.equal(site.status().open, true, 'same descriptor, same door');
+  assert.equal((await ask(two.keeper, { key, cookies, at })).status, 200);
+  assert.deepEqual(two.store.entries(), [['cookie', 'sid=s; csrf=c']]);
+
+  const three = incarnate(kv);
+  const wider = three.keeper.site('bookmarks', descriptor, {
+    store: three.store,
+    layout: { cookie: ['sid', 'csrf'], 'x-token': 'csrf' },
+  });
+  assert.equal((await ask(three.keeper, { key, cookies, at })).status, 200);
+  three.keeper.site('bookmarks', descriptor, {
+    store: three.store,
+    layout: { cookie: ['sid'], 'x-csrf': 'csrf' },
+  });
+  await E(wider).revoke();
+  assert.equal(three.store.getSize(), 0);
 });
 
 test('a revoke wins over a set in flight, whichever starts first', async () => {
