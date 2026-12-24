@@ -66,6 +66,8 @@ const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
  * would end it in a cookie header, and no control characters (CR, LF).
  */
 const COOKIE_VALUE = /^[^;\p{Cc}]{1,4096}$/u;
+/** A label, as the extension takes one: no control or format characters (line breaks, bidi overrides). */
+const LABEL = /^[^\p{Cc}\p{Cf}]{1,64}$/u;
 /** A time, ISO 8601 as `Date#toISOString()` makes it. */
 const ISO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?Z$/;
 
@@ -99,8 +101,8 @@ export const checkSite = ({ site, cookies, label, domain }, layout) => {
     throw Error('site: https, or http on loopback');
   if (url.username || url.password || url.hash)
     throw Error('site: no credentials or fragment');
-  if (typeof label !== 'string' || !/^[^\n]{1,64}$/.test(label))
-    throw Error('label: one line, 64 characters at most');
+  if (typeof label !== 'string' || !LABEL.test(label))
+    throw Error('label: 64 characters at most, none of them control or format');
   if (!Array.isArray(cookies) || cookies.length === 0)
     throw Error('cookies: name one at least');
   for (const name of cookies)

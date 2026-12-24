@@ -3,7 +3,13 @@
  * and the clock, narrows each to one use, and hands those to proposal.js.
  */
 import { keyIcon } from './hashicon.js';
-import { cookiesFor, refusal, report, setRequest } from './proposal.js';
+import {
+  cookiesFor,
+  refusal,
+  report,
+  setRequest,
+  siteName,
+} from './proposal.js';
 
 /** @typedef {import('./proposal.js').Proposal} Proposal */
 
@@ -61,7 +67,7 @@ if (proposals.length === 0)
 for (const p of proposals) {
   const li = document.createElement('li');
   const button = Object.assign(document.createElement('button'), {
-    textContent: `Send ${p.label}`,
+    textContent: `Send ${siteName(p)}`,
   });
   button.onclick = () => sendIt(p);
   li.append(await keyIcon(document, crypto.subtle, p.key), button);

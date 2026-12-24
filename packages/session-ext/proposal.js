@@ -30,6 +30,11 @@ const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
 /** A door's key: a swiss number. */
 const KEY = /^[0-9A-Za-z_-]{16,128}$/;
 const LOOPBACK = ['127.0.0.1', 'localhost', '[::1]'];
+/**
+ * A label: no control or format characters, so no line breaks and no
+ * bidi overrides to disguise what it names.
+ */
+const LABEL = /^[^\p{Cc}\p{Cf}]{1,64}$/u;
 
 /**
  * Can a site at `host` set cookies for `domain`: is the host a name, not
@@ -81,8 +86,8 @@ export const parseProposal = text => {
   const site = secureURL(params.get('site') ?? '', 'site');
   site.hash = '';
   const label = params.get('label') ?? '';
-  if (!/^[^\n]{1,64}$/.test(label))
-    throw Error('label: one line, 64 characters at most');
+  if (!LABEL.test(label))
+    throw Error('label: 64 characters at most, none of them control or format');
   const cookies = params.getAll('cookie');
   if (cookies.length === 0) throw Error('cookie: name one at least');
   for (const name of cookies)
@@ -102,6 +107,14 @@ export const parseProposal = text => {
     ...(domain === undefined ? {} : { domain }),
   };
 };
+
+/**
+ * How to name `p`'s site to the user: its host, which the browser vouches
+ * for, ahead of the label, which the app chose.
+ *
+ * @param {Proposal} p
+ */
+export const siteName = p => `${new URL(p.site).hostname} (${p.label})`;
 
 /** One proposal per app endpoint and site: a new one replaces it. @param {Proposal} p */
 export const proposalId = p => `${p.endpoint} ${p.site}`;
@@ -134,7 +147,7 @@ export const originsOf = p => {
  */
 export const review = (p, accepted) => {
   const lines = [
-    `${p.label}: after you log in, read the cookie${p.cookies.length > 1 ? 's' : ''} ${p.cookies.join(', ')} for ${p.site}`,
+    `${siteName(p)}: after you log in, read the cookie${p.cookies.length > 1 ? 's' : ''} ${p.cookies.join(', ')} for ${p.site}`,
     `and send ${p.cookies.length > 1 ? 'them' : 'it'} to ${p.endpoint}`,
     `Accept asks to read cookies at ${originsOf(p)[0]}`,
   ];

@@ -13,6 +13,7 @@ import {
   report,
   review,
   revokeRequest,
+  siteName,
   withProposal,
 } from './proposal.js';
 
@@ -49,7 +50,7 @@ const show = async () => {
   for (const p of all) {
     const li = document.createElement('li');
     const what = document.createElement('div');
-    what.textContent = `${p.label}: ${p.cookies.join(', ')} from ${p.site}, to ${p.endpoint}`;
+    what.textContent = `${siteName(p)}: ${p.cookies.join(', ')} from ${p.site}, to ${p.endpoint}`;
     what.prepend(await keyIcon(document, crypto.subtle, p.key));
     const drop = Object.assign(document.createElement('button'), {
       textContent: 'Drop',

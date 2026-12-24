@@ -172,6 +172,11 @@ test('a site refuses a descriptor whose layout leaves out or adds a cookie', () 
       () => keeper.site('s', { ...descriptor, site }, { store, layout }),
       /^Error: site:/,
     );
+  for (const label of ['', 'a\nb', 'a\u202eb', 'a\u200bb', 'x'.repeat(65)])
+    assert.throws(
+      () => keeper.site('s', { ...descriptor, label }, { store, layout }),
+      /^Error: label:/,
+    );
   keeper.site(
     's',
     { ...descriptor, site: 'http://127.0.0.1:9/' },

@@ -11,6 +11,7 @@ import {
   review,
   revokeRequest,
   setRequest,
+  siteName,
   withProposal,
 } from './proposal.js';
 
@@ -64,6 +65,12 @@ test('refuses a link it cannot use, naming parts but not the key', () => {
       link(`key=${KEY}&site=https%3A%2F%2Fwww.example%2F&cookie=a`),
       /^Error: label:/,
     ],
+    ...['a%0Ab', 'a%E2%80%AEb', 'a%E2%80%8Bb', 'a%07b'].map(label => [
+      link(
+        `key=${KEY}&site=https%3A%2F%2Fwww.example%2F&label=${label}&cookie=a`,
+      ),
+      /^Error: label: 64 characters at most, none of them control or format$/,
+    ]),
   ];
   for (const [text, why] of bad) {
     assert.throws(
@@ -103,9 +110,13 @@ test("names the cookies' domain, if it's a parent of the site's host", () => {
     );
 });
 
+test('names a site by its host, ahead of the label the app chose', () => {
+  assert.equal(siteName(p), 'www.example (Example)');
+});
+
 test('the review says what is read and where it goes, and what a replacement adds', () => {
   assert.deepEqual(review(p, []), [
-    'Example: after you log in, read the cookies sid, csrf for https://www.example/',
+    'www.example (Example): after you log in, read the cookies sid, csrf for https://www.example/',
     'and send them to http://127.0.0.1:8788/api/session',
     'Accept asks to read cookies at https://www.example/*',
   ]);
