@@ -161,18 +161,37 @@ export const escapeName = name =>
   /^[!#]/.test(name) || dropped(name) ? `!${name}` : name;
 
 /**
- * Whether `e` has a reference in it.
+ * Whether `e` has a reference in it, where Cap'n Web evaluates: not in
+ * headers' pairs, a request's or response's init but for
+ * {@link EVALUATED}, or a remap's instructions, which are JSON as is.
  *
  * @param {CapnwebExpr} e
  * @returns {boolean}
  */
 const hasReference = e => {
-  if (isArray(e))
-    return (
-      (typeof e[0] === 'string' && REFERENCES.includes(e[0])) ||
-      e.some(hasReference)
-    );
-  return e !== null && typeof e === 'object' && values(e).some(hasReference);
+  if (e === null || typeof e !== 'object') return false;
+  if (!isArray(e)) return values(e).some(hasReference);
+  const [tag, ...rest] = e;
+  /** @param {CapnwebExpr} x */
+  const inInit = x =>
+    x !== null &&
+    typeof x === 'object' &&
+    !isArray(x) &&
+    EVALUATED.some(n => hasOwn(x, n) && hasReference(x[n]));
+  if (isArray(tag)) return tag.some(hasReference);
+  if (typeof tag === 'string' && REFERENCES.includes(tag)) return true;
+  switch (tag) {
+    case 'request':
+      return inInit(rest[1]);
+    case 'response':
+      return hasReference(rest[0]) || inInit(rest[1]);
+    case 'blob':
+      return hasReference(rest[1]);
+    case 'error':
+      return hasReference(rest[3] ?? null);
+    default:
+      return false;
+  }
 };
 
 /**

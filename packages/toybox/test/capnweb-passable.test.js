@@ -381,6 +381,7 @@ const ALTERNATES = [
   ['a fractional date', ['date', 1.5]],
   ['a URL not as URL writes it', ['url', 'HTTP://A']],
   ['headers not as Headers lists them', ['headers', [['X-A', '1']]]],
+  ['headers with a reference-shaped pair', ['headers', [['export', 0]]]],
   ['padded base64', ['bytes', 'AQ==']],
   ['base64 with stray bits', ['bytes', 'AR']],
   ['an error with empty props', ['error', 'TypeError', 'm', null, {}]],
