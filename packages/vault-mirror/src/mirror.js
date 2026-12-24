@@ -27,7 +27,8 @@ export class Refused extends Error {}
  * Files under `root`, named by vault paths. A path that leaves `root`, or
  * has a segment starting with `.` (`.git`, `.obsidian`, `..`), is
  * refused: Obsidian never reports those, and a `.git` anywhere would give
- * git commands to whoever holds the key.
+ * git commands to whoever holds the key. So is a file named `HEAD`, which
+ * would make its folder a bare repository.
  *
  * @param {string} root
  * @param {FsPowers} fs
@@ -40,8 +41,12 @@ export const makeTree = (root, fs) => {
     const rel = normalize(path);
     if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`))
       throw new Refused(`${path}: not within the vault`);
-    if (rel.split(sep).some(seg => seg.startsWith('.')))
+    const segs = rel.split(sep);
+    if (segs.some(seg => seg.startsWith('.')))
       throw new Refused(`${path}: a hidden name`);
+    // with config, objects/ and refs/ beside it, git takes the folder for
+    // a bare repository
+    if (segs.at(-1) === 'HEAD') throw new Refused(`${path}: git's name`);
     return join(root, rel);
   };
   /** @type {Promise<string> | undefined} */

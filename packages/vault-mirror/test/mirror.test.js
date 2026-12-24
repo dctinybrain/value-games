@@ -64,6 +64,8 @@ test('paths stay in the vault, and out of .git', async () => {
   await fs.writeFile(join(root, '.git', 'HEAD'), 'ref');
   const bad = ['../x', '/etc/passwd', '.git/HEAD', 'a/../../x', ''];
   const hidden = [
+    'notes/HEAD',
+    'HEAD',
     'notes/.git/config',
     'a/.obsidian/x',
     '.env',
@@ -77,6 +79,10 @@ test('paths stay in the vault, and out of .git', async () => {
   await fs.writeFile(join(root, 'a.md'), 'a');
   await assert.rejects(
     mirror.handle({ op: 'rename', from: 'a.md', to: 'n/.git/HEAD' }),
+  );
+  await assert.rejects(
+    mirror.handle({ op: 'rename', from: 'a.md', to: 'notes/HEAD' }),
+    Refused,
   );
   await fs.rm(join(root, 'a.md'));
   assert.deepEqual(await fs.readdir(root), ['.git']);
