@@ -416,20 +416,72 @@ test('a changed store clears the session from the old one', async () => {
   assert.equal(other.getSize(), 0);
 });
 
+/**
+ * A store whose first write, once made, waits for `release()`; `paused`
+ * settles when it starts waiting. Durable, as a store from another vat
+ * would be, though its entries are not.
+ *
+ * @param {any} zone
+ */
+const gatedStore = zone => {
+  /** @type {Map<string, string>} */
+  const map = new Map();
+  /** @type {() => void} */
+  let entered = () => {};
+  /** @type {() => void} */
+  let release = () => {};
+  const paused = new Promise(r => (entered = () => r(undefined)));
+  const gate = new Promise(r => (release = () => r(undefined)));
+  let first = true;
+  /** @param {string} k @param {string} v */
+  const write = async (k, v) => {
+    map.set(k, v);
+    if (!first) return;
+    first = false;
+    entered();
+    await gate;
+  };
+  const makeStore = zone.exoClass('GatedStore', undefined, () => ({}), {
+    /** @param {string} k */
+    has: k => map.has(k),
+    init: write,
+    set: write,
+    /** @param {string} k */
+    delete: k => {
+      map.delete(k);
+    },
+  });
+  const store = makeStore();
+  return { store, map, paused, release };
+};
+
 test('a revoke wins over a set in flight, whichever starts first', async () => {
-  const { keeper, store } = incarnate(makeKv());
-  const site = keeper.site('bookmarks', descriptor, { store, layout });
+  const { keeper, zone } = incarnate(makeKv());
+  const gated = gatedStore(zone);
+  const site = keeper.site('bookmarks', descriptor, {
+    store: gated.store,
+    layout,
+  });
   const cookies = { sid: 's', csrf: 'c' };
   const at = '2026-11-17T15:00:00Z';
 
   const key = keyIn(await E(site).fragment());
-  const [sent] = await Promise.all([
-    ask(keeper, { key, cookies, at }),
-    E(site).revoke(),
-  ]);
-  assert.equal(sent.status, 403);
-  assert.equal(store.getSize(), 0);
+  const sending = ask(keeper, { key, cookies, at });
+  await gated.paused;
+  assert.equal(gated.map.size, 1, 'the set is mid-write');
+  const revoking = E(site).revoke();
+  gated.release();
+  const [sent] = await Promise.all([sending, revoking]);
+  assert.equal(sent.status, 403, 'refused after its writes');
+  assert.equal(gated.map.size, 0);
   assert.equal(site.status().at, undefined);
+});
+
+test('a set that waits behind a revoke finds the door closed', async () => {
+  const { keeper, store } = incarnate(makeKv());
+  const site = keeper.site('bookmarks', descriptor, { store, layout });
+  const cookies = { sid: 's', csrf: 'c' };
+  const at = '2026-11-17T15:00:00Z';
 
   const again = keyIn(await E(site).fragment());
   const [, late] = await Promise.all([
