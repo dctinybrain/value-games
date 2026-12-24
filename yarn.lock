@@ -1383,6 +1383,12 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@vattr/session-ext@workspace:packages/session-ext":
+  version: 0.0.0-use.local
+  resolution: "@vattr/session-ext@workspace:packages/session-ext"
+  languageName: unknown
+  linkType: soft
+
 "@vattr/skel@workspace:packages/skel":
   version: 0.0.0-use.local
   resolution: "@vattr/skel@workspace:packages/skel"
