@@ -141,6 +141,11 @@ test("a proposal's text, for its hashicon, is the extension's, for the link it m
     text,
     'no fragment; cookies in any order',
   );
+  assert.equal(
+    proposalText(`${endpoint}#`, key, { ...www, site: `${www.site}#` }),
+    text,
+    'not even an empty one',
+  );
   assert.notEqual(
     proposalText('https://attacker.example/api/session', key, www),
     text,
@@ -193,11 +198,22 @@ test('a site refuses a descriptor whose layout leaves out or adds a cookie', () 
       }),
     /^Error: layout: x is not among the cookies$/,
   );
+  assert.throws(
+    () =>
+      keeper.site(
+        's',
+        { ...descriptor, cookies: ['sid', 'csrf', 'sid'] },
+        { store, layout },
+      ),
+    /^Error: cookies: a name is repeated$/,
+  );
   for (const site of [
     'http://bookmarks.example/',
     'ftp://x/',
     'https://u:p@x/',
     'http://[::1]:9/',
+    'https://x/#',
+    'https://x/#top',
   ])
     assert.throws(
       () => keeper.site('s', { ...descriptor, site }, { store, layout }),

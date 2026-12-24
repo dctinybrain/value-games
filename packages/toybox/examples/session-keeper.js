@@ -100,7 +100,8 @@ export const checkSite = ({ site, cookies, label, domain }, layout) => {
   const loopback = ['127.0.0.1', 'localhost'].includes(url.hostname);
   if (!(url.protocol === 'https:' || (url.protocol === 'http:' && loopback)))
     throw Error('site: https, or http on loopback');
-  if (url.username || url.password || url.hash)
+  // an empty fragment leaves url.hash '' but href ending in '#'
+  if (url.username || url.password || url.href.includes('#'))
     throw Error('site: no credentials or fragment');
   if (typeof label !== 'string' || !LABEL.test(label))
     throw Error('label: 64 characters at most, none of them control or format');
@@ -109,6 +110,8 @@ export const checkSite = ({ site, cookies, label, domain }, layout) => {
   for (const name of cookies)
     if (typeof name !== 'string' || !COOKIE_NAME.test(name))
       throw Error('cookies: each a cookie name');
+  if (new Set(cookies).size !== cookies.length)
+    throw Error('cookies: a name is repeated');
   const used = new Set(Object.values(layout).flat());
   for (const name of used)
     if (!cookies.includes(name))
@@ -199,12 +202,16 @@ export const proposalText = (
   key,
   { site, cookies, label, domain },
 ) => {
-  const url = new URL(endpoint);
-  url.hash = '';
+  /** @param {string} text as the extension takes it: no fragment, not even an empty one */
+  const bare = text => {
+    const url = new URL(text);
+    url.hash = '';
+    return url.href;
+  };
   return JSON.stringify([
     'session-ext proposal 1',
-    url.href,
-    new URL(site).href,
+    bare(endpoint),
+    bare(site),
     domain ?? '',
     [...cookies].sort(),
     label,
