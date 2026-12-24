@@ -302,12 +302,13 @@ export const buildRootObject = ({ E, Far, M, zone }, { entropy }) => {
         if (key !== undefined) return proposalFragment(key, descriptor);
         /** @type {string} */
         const drawn = await E(entropy).swiss();
-        // another call may have opened one meanwhile
-        const opened = sites.get(name).key;
-        if (opened !== undefined) return proposalFragment(opened, descriptor);
+        // another call may have opened one, or site() changed the descriptor, meanwhile
+        const now = sites.get(name);
+        if (now.key !== undefined)
+          return proposalFragment(now.key, now.descriptor);
         doors.init(drawn, name);
         update(name, { key: drawn });
-        return proposalFragment(drawn, descriptor);
+        return proposalFragment(drawn, now.descriptor);
       },
       /** What the site is, whether its door is open, and when it was last set; no key or value. */
       status() {
