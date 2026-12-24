@@ -66,7 +66,7 @@ const incarnate = kv => {
     },
   });
   const after = zone.makeOnce('after', () => makeAfter());
-  return { keeper, store, after, told };
+  return { keeper, store, after, told, zone };
 };
 
 /** @param {string} fragment */
@@ -379,6 +379,7 @@ test('a changed layout clears the keys it no longer uses; a revoke clears them a
     layout: { cookie: ['sid', 'csrf'] },
   });
   assert.equal(site.status().open, true, 'same descriptor, same door');
+  assert.equal(site.status().at, at, 'the same store, after a restart');
   assert.equal((await ask(two.keeper, { key, cookies, at })).status, 200);
   assert.deepEqual(two.store.entries(), [['cookie', 'sid=s; csrf=c']]);
 
@@ -394,6 +395,25 @@ test('a changed layout clears the keys it no longer uses; a revoke clears them a
   });
   await E(wider).revoke();
   assert.equal(three.store.getSize(), 0);
+});
+
+test('a changed store clears the session from the old one', async () => {
+  const { keeper, store, zone } = incarnate(makeKv());
+  const site = keeper.site('bookmarks', descriptor, { store, layout });
+  const key = keyIn(await E(site).fragment());
+  const cookies = { sid: 's', csrf: 'c' };
+  const at = '2026-11-17T15:00:00Z';
+  await ask(keeper, { key, cookies, at });
+  assert.equal(store.getSize(), 2);
+
+  const other = zone.detached().mapStore('other session');
+  keeper.site('bookmarks', descriptor, { store: other, layout });
+  assert.equal(site.status().at, undefined);
+  assert.equal((await ask(keeper, { key, cookies, at })).status, 200);
+  assert.equal(store.getSize(), 0, 'nothing left in the old store');
+  assert.equal(other.getSize(), 2);
+  await E(site).revoke();
+  assert.equal(other.getSize(), 0);
 });
 
 test('a revoke wins over a set in flight, whichever starts first', async () => {

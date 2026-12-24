@@ -413,7 +413,8 @@ export const buildRootObject = ({ E, Far, M, zone }, { entropy }) => {
      * on each start), its descriptor, layout, store, and `after` hook are
      * brought up to date. A changed descriptor closes the door and clears
      * the session, so the extension is asked to review the new one; a
-     * changed layout clears the store keys it no longer uses.
+     * changed layout clears the store keys it no longer uses; a changed
+     * store clears the session from the old one.
      *
      * @param {string} name
      * @param {Descriptor} descriptor
@@ -449,9 +450,20 @@ export const buildRootObject = ({ E, Far, M, zone }, { entropy }) => {
           was.label === d.label &&
           was.domain === d.domain &&
           was.cookies.join(' ') === d.cookies.join(' ');
-        update(name, { descriptor: d, ...fixed, written: writtenIn(state) });
+        const moved = state.store !== store;
+        update(name, {
+          descriptor: d,
+          ...fixed,
+          written: moved ? [] : writtenIn(state),
+          ...(moved ? { at: undefined } : {}),
+        });
         // a failed delete stays in written, for the next revoke to retry
         const ignore = () => {};
+        if (moved)
+          serially(name, async () => {
+            for (const k of writtenIn(state))
+              if (await E(state.store).has(k)) await E(state.store).delete(k);
+          }).catch(ignore);
         if (!same) revoke(name).catch(ignore);
         else
           serially(name, () => {
