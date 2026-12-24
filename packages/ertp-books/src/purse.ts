@@ -48,6 +48,9 @@ export const makePurseFactory = ({
   /** each purse's deposit facet, to the purse's account */
   const depositFacetGuids: MapStore<object, Guid> =
     zone.mapStore('depositFacetGuids');
+  /** the one purse of each account */
+  const purseOfAccount: MapStore<Guid, AccountPurse> =
+    zone.mapStore('purseOfAccount');
 
   const makePurseKit = zone.exoClassKit(
     'Purse',
@@ -94,10 +97,13 @@ export const makePurseFactory = ({
     },
   );
 
+  /** the account's purse, made the first time it's asked for */
   const buildPurse = (accountGuid: Guid): AccountPurse => {
+    if (purseOfAccount.has(accountGuid)) return purseOfAccount.get(accountGuid);
     const { purse, depositFacet } = makePurseKit(accountGuid);
     purseGuids.init(purse, accountGuid);
     depositFacetGuids.init(depositFacet, accountGuid);
+    purseOfAccount.init(accountGuid, purse);
     return purse;
   };
 

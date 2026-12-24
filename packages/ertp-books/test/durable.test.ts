@@ -10,7 +10,7 @@ import { makeLiveslots } from '@vattr/toybox/src/vat/liveslots.js';
 import { makeHeapZone } from '@vattr/toybox/src/vat/heap-zone.js';
 import { makeMemoryVatstore } from '@vattr/toybox/test/memory-vatstore.js';
 import type { MapStore, Zone } from '@vattr/toybox/src/types.js';
-import type { Vatstore } from '@vattr/toybox/src/vat/types.js';
+import type { StorePrefix, Vatstore } from '@vattr/toybox/src/vat/types.js';
 import type { NatAmount, Payment, Purse } from '../src/ertp-types.js';
 import type { CommoditySpec, Guid } from '../src/types.js';
 import {
@@ -120,6 +120,47 @@ test('a renamed commodity keeps its purses and brand after a restart', t => {
   const purse: Purse<'nat'> = kept.get('purse');
   t.is(purse.getCurrentAmount().value, 10n);
   t.is(kit.brand.getAllegedName(), 'Bucks, renamed');
+});
+
+test('an account has one purse, across opens and restarts', t => {
+  const { db, close } = makeLedger();
+  t.teardown(close);
+  const kv = makeMemoryVatstore();
+  // every key: the empty prefix, which keys() takes though its type doesn't
+  const countKeys = () => kv.keys('' as StorePrefix).length;
+  const makeGuid = mockMakeGuid();
+
+  let commodityGuid: Guid;
+  let accountGuid: Guid;
+  {
+    const zone = startVat(kv);
+    const kit = createIssuerKit(
+      harden({
+        db,
+        commodity: harden({ namespace: 'COMMODITY', mnemonic: 'BUCKS' }),
+        makeGuid,
+        nowMs: makeTestClock(),
+        zone,
+      }),
+    );
+    ({ commodityGuid } = kit);
+    const purse = kit.issuer.makeEmptyPurse();
+    accountGuid = kit.purses.getGuid(purse);
+    zone.mapStore<string, object>('kept').init('purse', purse);
+  }
+
+  const zone = startVat(kv);
+  const before = countKeys();
+  const { accounts, purseGuidOf } = openIssuerKit(
+    harden({ db, commodityGuid, makeGuid, nowMs: makeTestClock(), zone }),
+  );
+  t.is(countKeys(), before, 'opening the kit again stores nothing new');
+  const kept = zone.mapStore<string, object>('kept').get('purse');
+  const opened = accounts.openAccountPurse(accountGuid);
+  t.true(opened === kept, 'the purse kept before the restart');
+  t.is(purseGuidOf(opened), accountGuid);
+  for (let i = 0; i < 100; i += 1) accounts.openAccountPurse(accountGuid);
+  t.is(countKeys(), before, 'opening it again stores nothing new');
 });
 
 test('two payments reified from one check can deposit only once', t => {
