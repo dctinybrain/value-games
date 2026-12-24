@@ -33,8 +33,7 @@ import {
 import { makePurseFactory } from './purse.js';
 // import { makeEscrow } from './escrow.js'; // This is the old, "all over the floor" escrow
 import { makeErtpEscrow } from './escrow-ertp.js';
-import { makeSealerUnsealerPair } from './sealer.js';
-import type { Sealed, Sealer, Unsealer } from './sealer.js';
+import type { Sealed } from './sealer.js';
 
 export type { Sealed, Sealer, Unsealer } from './sealer.js';
 
@@ -112,15 +111,14 @@ const makeIssuerKitForCommodity = ({
   makeGuid,
   nowMs,
   zone: parentZone,
-  unsealer, // <<< ADDED
 }: {
   db: SqlDatabase;
   commodityGuid: Guid;
   makeGuid: () => Guid;
   nowMs: () => number;
   zone: Zone;
-  unsealer: Unsealer; // <<< ADDED
-}): IssuerKitForCommodity & Pick<IssuerKitWithPurseGuids, 'purses'> => {
+}): IssuerKitForCommodity &
+  Pick<IssuerKitWithPurseGuids, 'purses' | 'sealer'> => {
   // The commodity's guid keeps its kinds apart from other commodities',
   // so their tags are fixed: a tag is a storage key, and a name taken from
   // the commodity would change when the bookkeeper renames it.
@@ -346,7 +344,35 @@ const makeIssuerKitForCommodity = ({
       return openPurse(accountGuid);
     },
   });
-  // only createIssuerKit hands it out, but every incarnation defines it
+  // Sealed purses are durable, so a token outlives a restart, as does the
+  // sealer to whoever kept it.
+  const sealedPurses: MapStore<object, AccountPurse> =
+    zone.mapStore('sealedPurses');
+  const tokenOfPurse: MapStore<object, object> = zone.mapStore('tokenOfPurse');
+  const makeSealedPurse = zone.exoClass(
+    'SealedPurse',
+    undefined,
+    () => ({}),
+    {},
+  );
+  const sealer = zone.exo('PurseSealer', undefined, {
+    /** an inert token for one of this kit's purses: the same one each time */
+    seal: (purse: object): Sealed<object> => {
+      if (tokenOfPurse.has(purse)) return tokenOfPurse.get(purse);
+      if (!purseGuidOf(purse)) throw new Error('unknown purse');
+      const token = makeSealedPurse();
+      sealedPurses.init(token, purse as AccountPurse);
+      tokenOfPurse.init(purse, token);
+      return token;
+    },
+  });
+  const unseal = (token: unknown) => {
+    if (!sealedPurses.has(token as object)) {
+      throw new Error("That's not my sealed object!");
+    }
+    return sealedPurses.get(token as object);
+  };
+  // only createIssuerKit hands these out, but every incarnation defines them
   const purses = zone.exo('PurseGuids', undefined, {
     getGuid: (purse: object) => {
       const guid = purseGuidOf(purse);
@@ -354,7 +380,7 @@ const makeIssuerKitForCommodity = ({
       return guid;
     },
     getGuidFromSealed: (sealedPurse: unknown) => {
-      const guid = purseGuidOf(unsealer.unseal(sealedPurse));
+      const guid = purseGuidOf(unseal(sealedPurse));
       if (!guid) throw new Error('unknown sealed purse');
       return guid;
     },
@@ -365,6 +391,7 @@ const makeIssuerKitForCommodity = ({
     purseGuidOf,
     depositFacetGuidOf,
     purses,
+    sealer,
     payments,
     mintInfo,
   });
@@ -395,22 +422,16 @@ export const createIssuerKit = (
   // TODO: consider validation of DB capability and schema.
   const commodityGuid = makeGuid();
   createCommodityRow({ db, guid: commodityGuid, commodity });
-  const { sealer, unsealer } = makeSealerUnsealerPair();
-  const { kit, purses, payments, mintInfo } = makeIssuerKitForCommodity({
-    db,
-    commodityGuid,
-    makeGuid,
-    nowMs,
-    zone,
-    unsealer, // <<< ADDED
-  });
+  const { kit, purses, sealer, payments, mintInfo } = makeIssuerKitForCommodity(
+    { db, commodityGuid, makeGuid, nowMs, zone },
+  );
   return harden({
     ...kit,
     commodityGuid,
     purses,
     payments,
     mintInfo,
-    sealer, // <<< ADDED
+    sealer,
   }) as IssuerKitWithPurseGuids;
 };
 
@@ -430,15 +451,11 @@ export const openIssuerKit = (
   // TODO: consider validation of DB capability and schema.
   // TODO: verify commodity record matches expected issuer/brand metadata.
   // TODO: add a commodity-vs-currency option (namespace, fraction defaults, and naming rules).
-  const { unsealer } = makeSealerUnsealerPair();
-  const { purses: _purses, ...opened } = makeIssuerKitForCommodity({
-    db,
-    commodityGuid,
-    makeGuid,
-    nowMs,
-    zone,
-    unsealer,
-  });
+  const {
+    purses: _purses,
+    sealer: _sealer,
+    ...opened
+  } = makeIssuerKitForCommodity({ db, commodityGuid, makeGuid, nowMs, zone });
   return harden(opened);
 };
 

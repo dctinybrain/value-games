@@ -277,6 +277,54 @@ test('openIssuerKits opens every commodity the books made, and no other', t => {
   t.is(kept.get('CREDITS').getCurrentAmount().value, 4n);
 });
 
+test('a sealed purse, and the sealer, work after a restart', t => {
+  const { db, close } = makeLedger();
+  t.teardown(close);
+  const kv = makeMemoryVatstore();
+  const makeGuid = mockMakeGuid();
+
+  let commodityGuid: Guid;
+  let accountGuid: Guid;
+  {
+    const zone = startVat(kv);
+    const kit = createIssuerKit(
+      harden({
+        db,
+        commodity: harden({ namespace: 'COMMODITY', mnemonic: 'BUCKS' }),
+        makeGuid,
+        nowMs: makeTestClock(),
+        zone: zone.subZone('books'),
+      }),
+    );
+    ({ commodityGuid } = kit);
+    const purse = kit.issuer.makeEmptyPurse();
+    accountGuid = kit.purses.getGuid(purse);
+    const kept: MapStore<string, object> = zone.mapStore('kept');
+    kept.init('purse', purse);
+    kept.init('token', kit.sealer.seal(purse));
+    kept.init('sealer', kit.sealer);
+    kept.init('purses', kit.purses);
+  }
+
+  const zone = startVat(kv);
+  openIssuerKit(
+    harden({
+      db,
+      commodityGuid,
+      makeGuid,
+      nowMs: makeTestClock(),
+      zone: zone.subZone('books'),
+    }),
+  );
+  const kept: MapStore<string, any> = zone.mapStore('kept');
+  const token = kept.get('token');
+  t.is(kept.get('purses').getGuidFromSealed(token), accountGuid);
+  t.is(kept.get('sealer').seal(kept.get('purse')), token, 'the same token');
+  t.throws(() => kept.get('purses').getGuidFromSealed(harden({})), {
+    message: "That's not my sealed object!",
+  });
+});
+
 test('two payments reified from one check can deposit only once', t => {
   const { db, close } = makeLedger();
   t.teardown(close);
