@@ -2,7 +2,8 @@
   "manifest_version": 3,
   "name": "Session to toybox",
   "version": "0.1.0",
-  "description": "Hand a site's session, not your password, to a toybox app that proposed it. Reads only the cookies an accepted proposal names. See vattr97#67.",
+  "description": "Hand a site's session, not your password, to a toybox app that proposed it. Reads only the cookies an accepted proposal names.",
+  "homepage_url": "https://github.com/oros-ai/value-games/tree/main/packages/session-ext",
   "permissions": ["cookies", "storage"],
   "optional_host_permissions": [
     "https://*/*",

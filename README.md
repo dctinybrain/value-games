@@ -33,6 +33,10 @@ Stewardship works the same way. A steward can hand a domain to a reviewer withou
 
 [ertp-books](packages/ertp-books/) keeps electronic rights on the books. Double-entry bookkeeping is centuries old, and every accountant knows it, so it puts [ERTP](https://github.com/dckc/value-games/wiki/ertp)'s issuers, purses, payments, and escrow on a GnuCash database. Minting 5 BUCKS into a purse becomes one transaction with two splits, as any bookkeeper would expect; the [design doc](packages/ertp-books/test/snapshots/design-doc.test.ts.md) walks through the rest, from escrow to settlement.
 
+## Hand an app your session, not your password
+
+[session-ext](packages/session-ext/) is a browser extension that hands a site's login session to a toybox app that proposed it, so the app can read that site on your behalf. You review each proposal, and can take it back.
+
 ## Join the games
 
 We play by some [contributing ground rules](CONTRIBUTING.md).
