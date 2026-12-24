@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 
 await import('@endo/init/debug.js');
 const { applyEditPatch } = await import('#hashline');
-const { makeTree, makeMirror } = await import('../src/mirror.js');
+const { makeTree, makeMirror, Refused } = await import('../src/mirror.js');
 const { diffOp, textSha256 } = await import('../src/patch.js');
 
 /** @param {Uint8Array} b */
@@ -49,6 +49,13 @@ test('put, edit, rename, delete, and manifest', async () => {
   ]);
   const gone = await mirror.handle({ op: 'edit', path: 'nope.md', patch });
   assert.equal(gone.failure.reason, 'path-not-found');
+  await assert.rejects(
+    mirror.handle({ op: 'rename', from: 'nope.md', to: 'x.md' }),
+    Refused,
+  );
+  await fs.writeFile(join(root, 'bin.md'), new Uint8Array([0xff, 0xfe]));
+  const binary = await mirror.handle({ op: 'edit', path: 'bin.md', patch });
+  assert.equal(binary.failure.reason, 'not-utf-8');
 });
 
 test('paths stay in the vault, and out of .git', async () => {
@@ -63,7 +70,10 @@ test('paths stay in the vault, and out of .git', async () => {
     'a/b/../.git/HEAD',
   ];
   for (const path of [...bad, ...hidden])
-    await assert.rejects(mirror.handle({ op: 'put', path, text: 'x' }));
+    await assert.rejects(
+      mirror.handle({ op: 'put', path, text: 'x' }),
+      Refused,
+    );
   await fs.writeFile(join(root, 'a.md'), 'a');
   await assert.rejects(
     mirror.handle({ op: 'rename', from: 'a.md', to: 'n/.git/HEAD' }),

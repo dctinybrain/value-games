@@ -5,6 +5,12 @@ export class TFile {
     this.path = path;
     this.extension = path.split('.').pop();
   }
+
+  /** As Obsidian renames: the same TFile, at a new path. @param {string} to */
+  moveTo(to) {
+    this.path = to;
+    this.extension = to.split('.').pop();
+  }
 }
 export class Plugin {
   /** @param {any} app */
@@ -44,11 +50,23 @@ let down = false;
 export const setDown = d => {
   down = d;
 };
+/**
+ * A status other than 200 for some requests, as the mirror would answer.
+ *
+ * @type {(req: any) => { status: number, text: string } | undefined}
+ */
+let reply = () => undefined;
+/** @param {typeof reply} r */
+export const replyWith = r => {
+  reply = r;
+};
 /** @param {{ body: string }} req */
 export const requestUrl = async ({ body }) => {
   const req = JSON.parse(body);
   if (down) throw Error('net::ERR_CONNECTION_REFUSED');
   requests.push(req);
+  const odd = reply(req);
+  if (odd) return { ...odd, json: undefined };
   const json = await server?.handle(req);
   return { status: 200, json, text: JSON.stringify(json) };
 };
@@ -59,19 +77,28 @@ export const arrayBufferToBase64 = b => Buffer.from(b).toString('base64');
 export const makeApp = files => {
   /** @type {Record<string, Function[]>} */
   const handlers = {};
-  const contents = new Map(Object.entries(files));
+  /** @type {Map<string, { file: TFile, data: string | Uint8Array }>} */
+  const contents = new Map(
+    Object.entries(files).map(([p, data]) => [p, { file: new TFile(p), data }]),
+  );
+  /** @param {TFile} f */
+  const get = f => {
+    const c = contents.get(f.path);
+    if (!c) throw Error(`ENOENT: ${f.path}`);
+    return c.data;
+  };
   const vault = {
     /** @param {string} name @param {Function} cb */
     on: (name, cb) => (handlers[name] ??= []).push(cb),
-    getFiles: () => [...contents.keys()].map(p => new TFile(p)),
+    getFiles: () => [...contents.values()].map(c => c.file),
     /** @param {TFile} f */
-    read: async f => String(contents.get(f.path)),
+    read: async f => String(get(f)),
     /** @param {TFile} f */
     readBinary: async f => {
-      const c = contents.get(f.path);
+      const c = get(f);
       return typeof c === 'string'
         ? new TextEncoder().encode(c).buffer
-        : c?.buffer;
+        : c.buffer;
     },
   };
   /** @param {string} name @param {...any} args */
@@ -89,20 +116,26 @@ export const makeApp = files => {
     },
     /** @param {string} path @param {string} text */
     modify: (path, text) => {
-      const created = !contents.has(path);
-      contents.set(path, text);
-      fire(created ? 'create' : 'modify', new TFile(path));
+      const c = contents.get(path);
+      const file = c?.file ?? new TFile(path);
+      contents.set(path, { file, data: text });
+      fire(c ? 'modify' : 'create', file);
     },
     /** @param {string} from @param {string} to */
     rename: (from, to) => {
-      contents.set(to, /** @type {string} */ (contents.get(from)));
+      const c = /** @type {{ file: TFile, data: string }} */ (
+        contents.get(from)
+      );
       contents.delete(from);
-      fire('rename', new TFile(to), from);
+      c.file.moveTo(to);
+      contents.set(to, c);
+      fire('rename', c.file, from);
     },
     /** @param {string} path */
     remove: path => {
+      const c = contents.get(path);
       contents.delete(path);
-      fire('delete', new TFile(path));
+      fire('delete', c?.file ?? new TFile(path));
     },
   };
 };

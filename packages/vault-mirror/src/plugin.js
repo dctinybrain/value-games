@@ -22,8 +22,16 @@ const RETRY_MAX_MS = 5 * 60_000;
 /** @param {TFile} f */
 const isText = f => TEXT.has(f.extension);
 
-/** An answer from the mirror other than 200: retrying won't change it. */
+/** The mirror refused the request (a 4xx): retrying won't change it. */
 class Refused extends Error {}
+/**
+ * The mirror answered but couldn't do it now (a 5xx), or won't hear us
+ * yet (a wrong key, no URL): worth retrying.
+ */
+class NotNow extends Error {}
+/** @param {number} status */
+const retryable = status =>
+  status >= 500 || [401, 403, 408, 429].includes(status);
 
 /**
  * Sends each change to the mirror, one request at a time. While the mirror
@@ -50,6 +58,8 @@ export default class VaultMirror extends Plugin {
   saving = Promise.resolve();
   /** whether the last request failed to reach the mirror */
   down = false;
+  /** whether something awaits a retry; cleared by a resync that ends clean */
+  failing = false;
   retryMs = RETRY_MS;
   delay = RETRY_MS;
   /** @type {number | undefined} */
@@ -68,7 +78,7 @@ export default class VaultMirror extends Plugin {
     this.registerDomEvent(window, 'online', () => this.retryNow());
     if (typeof document !== 'undefined')
       this.registerDomEvent(document, 'visibilitychange', () => {
-        if (document.visibilityState === 'visible' && this.down)
+        if (document.visibilityState === 'visible' && this.failing)
           this.retryNow();
       });
     this.app.workspace.onLayoutReady(() => {
@@ -142,7 +152,7 @@ export default class VaultMirror extends Plugin {
     if (!this.down) this.run(() => this.flush()).catch(e => this.trouble(e));
   }
 
-  /** Send the backlog, in order; drop what the mirror refuses. */
+  /** Send the backlog, in order; drop what the mirror refuses, keep the rest. */
   async flush() {
     while (this.backlog.length) {
       try {
@@ -157,7 +167,8 @@ export default class VaultMirror extends Plugin {
   }
 
   /**
-   * A request failed: say so, once if the mirror is unreachable, and retry.
+   * A request failed: say so, once until a resync ends clean, and retry
+   * unless the mirror refused it.
    *
    * @param {unknown} e
    */
@@ -167,9 +178,13 @@ export default class VaultMirror extends Plugin {
       new Notice(`vault-mirror: ${e.message}`);
       return;
     }
-    if (!this.down)
-      new Notice(`vault-mirror: mirror unreachable; will retry. (${e})`);
-    this.down = true;
+    if (!this.failing)
+      new Notice(
+        e instanceof NotNow
+          ? `vault-mirror: ${e.message}; will retry.`
+          : `vault-mirror: mirror unreachable; will retry. (${e})`,
+      );
+    this.failing = true;
     if (this.retryTimer !== undefined) return;
     this.retryTimer = window.setTimeout(() => {
       this.retryTimer = undefined;
@@ -188,19 +203,24 @@ export default class VaultMirror extends Plugin {
   async post(req) {
     const { url } = this.settings;
     const hash = url.indexOf('#');
-    if (hash < 0) throw new Refused('no mirror URL with a #key in settings');
-    const res = await requestUrl({
-      url: url.slice(0, hash),
-      method: 'POST',
-      contentType: 'application/json',
-      body: JSON.stringify({ ...req, key: url.slice(hash + 1) }),
-      throw: false,
-    });
-    if (res.status !== 200)
-      throw new Refused(
-        `${res.status} on ${req.op}: ${res.text.slice(0, 200)}`,
-      );
-    return res.json;
+    if (hash < 0) throw new NotNow('no mirror URL with a #key in settings');
+    let res;
+    try {
+      res = await requestUrl({
+        url: url.slice(0, hash),
+        method: 'POST',
+        contentType: 'application/json',
+        body: JSON.stringify({ ...req, key: url.slice(hash + 1) }),
+        throw: false,
+      });
+    } catch (e) {
+      this.down = true;
+      throw e;
+    }
+    this.down = false;
+    if (res.status === 200) return res.json;
+    const what = `${res.status} on ${req.op} ${req.path ?? req.from ?? ''}: ${String(res.text).slice(0, 200)}`;
+    throw retryable(res.status) ? new NotNow(what) : new Refused(what);
   }
 
   /**
@@ -245,7 +265,11 @@ export default class VaultMirror extends Plugin {
     this.sent.set(f.path, text);
   }
 
-  /** Send the backlog, then each file whose hash the mirror doesn't have. */
+  /**
+   * Send the backlog, then each file whose hash the mirror doesn't have.
+   * A file the mirror refuses is skipped; one it couldn't take now is
+   * retried later, after the rest.
+   */
   async resync() {
     try {
       await this.run(() => this.flush());
@@ -264,13 +288,31 @@ export default class VaultMirror extends Plugin {
       }
       if (todo.length > 1)
         new Notice(`vault-mirror: sending ${todo.length} files…`);
+      /** @type {string[]} */
+      const refused = [];
+      /** @type {unknown} */
+      let again;
       for (const f of todo) {
         this.sent.delete(f.path);
-        await this.run(() => this.send(f));
+        try {
+          await this.run(() => this.send(f));
+        } catch (e) {
+          if (e instanceof Refused) {
+            console.warn('vault-mirror: refused', f.path, e);
+            refused.push(f.path);
+          } else if (e instanceof NotNow) again ??= e;
+          else throw e;
+        }
       }
-      this.down = false;
+      if (again) throw again;
+      this.failing = false;
       this.delay = this.retryMs;
-      new Notice(`vault-mirror: in sync; sent ${todo.length} file(s)`);
+      const sent = todo.length - refused.length;
+      new Notice(
+        refused.length
+          ? `vault-mirror: sent ${sent} file(s); the mirror refused ${refused.length}: ${refused.slice(0, 3).join(', ')}`
+          : `vault-mirror: in sync; sent ${sent} file(s)`,
+      );
     } catch (e) {
       this.trouble(e);
     }

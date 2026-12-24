@@ -14,6 +14,9 @@ import { join, normalize, isAbsolute, dirname, relative, sep } from 'node:path';
  * @property {typeof import('node:fs/promises').readdir} readdir
  */
 
+/** A request the mirror won't do as asked: sending it again won't help. */
+export class Refused extends Error {}
+
 /**
  * Files under `root`, named by vault paths. A path that leaves `root`, or
  * has a segment starting with `.` (`.git`, `.obsidian`, `..`), is
@@ -27,12 +30,12 @@ export const makeTree = (root, fs) => {
   /** @param {unknown} path */
   const at = path => {
     if (typeof path !== 'string' || !path || path.includes('\0'))
-      throw Error('not a vault path');
+      throw new Refused('not a vault path');
     const rel = normalize(path);
     if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`))
-      throw Error(`${path}: not within the vault`);
+      throw new Refused(`${path}: not within the vault`);
     if (rel.split(sep).some(seg => seg.startsWith('.')))
-      throw Error(`${path}: a hidden name`);
+      throw new Refused(`${path}: a hidden name`);
     return join(root, rel);
   };
   let tmp = 0;
@@ -106,11 +109,17 @@ export const makeMirror = (tree, applyEditPatch, sha256Hex) => {
     },
     async edit({ path, patch }) {
       let text;
+      let bytes;
       try {
-        text = decoder.decode(await tree.read(path));
+        bytes = await tree.read(path);
       } catch (e) {
         if (!missing(e)) throw e;
         return { success: false, failure: { reason: 'path-not-found' } };
+      }
+      try {
+        text = decoder.decode(bytes);
+      } catch {
+        return { success: false, failure: { reason: 'not-utf-8' } };
       }
       const { result, newText } = applyEditPatch(text, patch, sha256Hex, {
         reapply: true,
@@ -132,7 +141,13 @@ export const makeMirror = (tree, applyEditPatch, sha256Hex) => {
       return {};
     },
     async rename({ from, to }) {
-      await tree.move(from, to);
+      try {
+        await tree.move(from, to);
+      } catch (e) {
+        // the mirror never had it; a resync sends it under its new name
+        if (missing(e)) throw new Refused(`${from}: not in the mirror`);
+        throw e;
+      }
       return {};
     },
   };
@@ -142,7 +157,7 @@ export const makeMirror = (tree, applyEditPatch, sha256Hex) => {
     /** @param {{ op: string }} req */
     handle(req) {
       const op = Object.hasOwn(ops, req.op) ? ops[req.op] : undefined;
-      if (!op) return Promise.reject(Error(`no such op: ${req.op}`));
+      if (!op) return Promise.reject(new Refused(`no such op: ${req.op}`));
       const result = turn.then(() => op(req));
       turn = result.then(
         () => {},

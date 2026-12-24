@@ -28,7 +28,7 @@ curl -fsSo Makefile https://$host:8857/Makefile
 make obsm.key install name=$name
 ```
 
-On start, it sends each file whose hash the mirror lacks; after that, each change, 1.5 seconds after it stops. While the mirror is unreachable (the phone is offline, or tailscale is off), it keeps deletes and renames, and retries with backoff, and soon after the app comes back to the foreground. It never deletes from the mirror what the vault lacks, except as the vault deletes or renames.
+On start, it sends each file whose hash the mirror lacks; after that, each change, 1.5 seconds after it stops. It keeps deletes and renames, saved with its settings, until the mirror takes them. While the mirror is unreachable (the phone is offline, or tailscale is off) or can't take a request just now (a 5xx, such as a full disk), it retries with backoff, and soon after the app comes back to the foreground. A request the mirror refuses (a 4xx, such as a file over about 48 MB) is dropped, and named in a notice; the other files still go. It never deletes from the mirror what the vault lacks, except as the vault deletes or renames.
 
 ## Tests
 

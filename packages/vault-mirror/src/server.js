@@ -14,7 +14,7 @@ import { resolve, dirname, basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { makeTree, makeMirror } from './mirror.js';
+import { makeTree, makeMirror, Refused } from './mirror.js';
 
 const { applyEditPatch } = await import('#hashline');
 
@@ -95,6 +95,17 @@ const serveFile = async (req, res) => {
 };
 
 const MAX_BODY = 64 * 1024 * 1024;
+/** What the disk says that retrying won't change: a 409, not a 500. */
+const STUCK = new Set([
+  'EISDIR',
+  'ENOTDIR',
+  'ENOTEMPTY',
+  'EEXIST',
+  'ENAMETOOLONG',
+]);
+/** @param {unknown} e */
+const codeOf = e =>
+  e && typeof e === 'object' && 'code' in e ? String(e.code) : undefined;
 const server = createServer(async (req, res) => {
   /** @param {number} status @param {unknown} body */
   const answer = (status, body) => {
@@ -122,7 +133,10 @@ const server = createServer(async (req, res) => {
     console.log(body.op, body.path ?? body.from ?? '', result?.success ?? '');
     return answer(200, result);
   } catch (e) {
+    if (e instanceof Refused) return answer(400, { error: e.message });
     console.error(body.op, body.path ?? '', e);
+    const code = codeOf(e);
+    if (code && STUCK.has(code)) return answer(409, { error: code });
     return answer(500, { error: String(/** @type {Error} */ (e).message) });
   }
 });

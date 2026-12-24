@@ -94,10 +94,18 @@ test('the plugin mirrors a vault: whole at first, then edit by edit', async () =
     ['edit', 'put'],
   );
 
+  fake.requests.length = 0;
   vault.rename('a.md', 'notes/b.md');
   vault.remove('img.png');
   await until(async () => (await there('notes/b.md')) !== undefined);
   await until(async () => (await fs.readdir(root)).sort().join() === 'notes');
+  assert.deepEqual(
+    fake.requests.map(r => [r.op, r.path ?? r.from]),
+    [
+      ['rename', 'a.md'],
+      ['delete', 'img.png'],
+    ],
+  );
   assert.deepEqual(fake.notices.slice(-1), [
     'vault-mirror: in sync; sent 2 file(s)',
   ]);
@@ -172,4 +180,67 @@ test('deletes and renames made offline outlive the app', async () => {
   await second.saving;
   assert.deepEqual(vault.app.data.backlog, []);
   second.onunload();
+});
+
+test('a file the mirror refuses holds up nothing else', async () => {
+  const root = join(dir, 'vault4');
+  await fs.mkdir(root);
+  fake.answerWith(makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex));
+  fake.replyWith(req =>
+    req.op === 'put' && req.path === 'big.md'
+      ? { status: 413, text: '{"error":"too big"}' }
+      : undefined,
+  );
+  const vault = fake.makeApp({
+    'a.md': 'a\n',
+    'big.md': 'big\n',
+    'c.md': 'c\n',
+  });
+  const plugin = new VaultMirror(vault.app);
+  await plugin.onload();
+  /** @param {string} p */
+  const there = p => fs.readFile(join(root, p), 'utf8').catch(() => undefined);
+  await until(
+    () =>
+      fake.notices.at(-1) ===
+      'vault-mirror: sent 2 file(s); the mirror refused 1: big.md',
+  );
+  assert.equal(await there('c.md'), 'c\n');
+  assert.equal(plugin.down, false);
+  assert.equal(plugin.failing, false);
+  // and a delete goes at once
+  vault.remove('a.md');
+  await until(async () => (await there('a.md')) === undefined);
+  fake.replyWith(() => undefined);
+  plugin.onunload();
+});
+
+test('a rename the mirror could not do now (5xx) is retried, not dropped', async () => {
+  const root = join(dir, 'vault5');
+  await fs.mkdir(root);
+  fake.answerWith(makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex));
+  const vault = fake.makeApp({ 'a.md': 'a\n' });
+  const plugin = new VaultMirror(vault.app);
+  plugin.retryMs = plugin.delay = 100;
+  await plugin.onload();
+  /** @param {string} p */
+  const there = p => fs.readFile(join(root, p), 'utf8').catch(() => undefined);
+  await until(async () => (await there('a.md')) === 'a\n');
+
+  let fails = 2;
+  fake.replyWith(req =>
+    req.op === 'rename' && fails-- > 0
+      ? { status: 500, text: '{"error":"ENOSPC"}' }
+      : undefined,
+  );
+  vault.rename('a.md', 'b.md');
+  await until(async () => (await there('b.md')) === 'a\n');
+  assert.equal(await there('a.md'), undefined);
+  assert.equal(
+    fake.notices.filter(n => /500 on rename a.md.*will retry/.test(n)).length,
+    1,
+  );
+  await until(() => !plugin.failing && !plugin.backlog.length);
+  fake.replyWith(() => undefined);
+  plugin.onunload();
 });
