@@ -337,20 +337,27 @@ test('a delete the mirror always fails holds up nothing for long, across restart
   // the resync gets past the stuck delete to the files
   first.retryNow();
   await until(async () => (await there('d.md')) === 'd\n');
-  await until(() => Number(vault.app.data.backlog?.[0]?.tries) >= 2);
+  await until(() => typeof vault.app.data.backlog?.[0]?.since === 'number');
+  const { since } = vault.app.data.backlog[0];
+  const failed = () => fake.requests.filter(r => r.op === 'delete').length;
+  const n = failed();
+  await until(() => failed() > n);
+  assert.equal(vault.app.data.backlog[0].since, since, 'kept from the first');
   assert.equal(await there('c.md'), undefined, 'the rename waits its turn');
   first.onunload();
   vault.forget();
 
+  // a day later
   const second = new VaultMirror(vault.app);
   second.retryMs = second.delay = 50;
+  second.now = () => since + 24 * 60 * 60_000 + 1;
   await second.onload();
   await until(() => !second.backlog.length);
   await until(async () => (await there('c.md')) === 'b\n');
   assert.equal(await there('b.md'), undefined);
   assert.equal(await there('a.md'), 'a\n');
   assert.ok(
-    fake.notices.some(n => /gave up on delete a.md after 5 tries/.test(n)),
+    fake.notices.some(n => /gave up on delete a.md after a day/.test(n)),
   );
   // the mirror keeps a.md, and says so
   await until(() =>
@@ -358,8 +365,32 @@ test('a delete the mirror always fails holds up nothing for long, across restart
       String(fake.notices.at(-1)),
     ),
   );
-  // and the requests that failed were counted, not resent forever
-  assert.equal(fake.requests.filter(r => r.op === 'delete').length, 5);
   fake.replyWith(() => undefined);
   second.onunload();
+});
+
+test('a short burst of 5xx (the mirror restarting) drops nothing', async () => {
+  const root = join(dir, 'vault10');
+  await fs.mkdir(root);
+  fake.answerWith(makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex));
+  const vault = fake.makeApp({ 'k.md': 'k\n', 'n0.md': '0\n', 'n1.md': '1\n' });
+  const plugin = new VaultMirror(vault.app);
+  plugin.retryMs = plugin.delay = 20;
+  await plugin.onload();
+  /** @param {string} p */
+  const there = p => fs.readFile(join(root, p), 'utf8').catch(() => undefined);
+  await until(async () => (await there('n1.md')) === '1\n');
+
+  const before = fake.notices.length;
+  fake.requests.length = 0;
+  fake.replyWith(() => ({ status: 502, text: 'Bad Gateway' }));
+  vault.rename('k.md', 'kept.md');
+  vault.remove('n0.md');
+  vault.remove('n1.md');
+  await until(() => fake.requests.length > 10);
+  fake.replyWith(() => undefined);
+  plugin.retryNow();
+  await until(async () => (await fs.readdir(root)).join() === 'kept.md');
+  assert.ok(!fake.notices.slice(before).some(n => /gave up/.test(n)));
+  plugin.onunload();
 });

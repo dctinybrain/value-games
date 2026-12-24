@@ -18,8 +18,8 @@ const TEXT = new Set(['md', 'txt', 'canvas', 'json', 'css', 'js', 'csv']);
 const DEBOUNCE_MS = 1500;
 const RETRY_MS = 10_000;
 const RETRY_MAX_MS = 5 * 60_000;
-/** times a delete or rename may get a 5xx before it's dropped */
-const TRIES = 5;
+/** how long a delete or rename may keep getting a 5xx before it's dropped */
+const GIVE_UP_MS = 24 * 60 * 60_000;
 
 /** @param {TFile} f */
 const isText = f => TEXT.has(f.extension);
@@ -70,6 +70,8 @@ export default class VaultMirror extends Plugin {
   /** whether the URL or its key is wrong; cleared when the URL changes */
   badKey = false;
   retryMs = RETRY_MS;
+  /** the clock, for how long a backlog item has failed */
+  now = () => Date.now();
   delay = RETRY_MS;
   /** @type {number | undefined} */
   retryTimer;
@@ -184,20 +186,22 @@ export default class VaultMirror extends Plugin {
   async flush() {
     while (this.backlog.length) {
       const item = this.backlog[0];
-      const { tries = 0, ...req } = item;
+      // since: when it first got a 5xx, saved with it
+      const { since, ...req } = item;
       try {
         await this.post(req);
       } catch (e) {
-        if (e instanceof NotNow && Number(tries) + 1 < TRIES) {
-          item.tries = Number(tries) + 1;
-          this.save();
-          throw e;
-        }
-        if (e instanceof NotNow)
+        if (e instanceof NotNow) {
+          const t = this.now();
+          if (typeof since !== 'number') {
+            item.since = t;
+            this.save();
+          }
+          if (typeof since !== 'number' || t - since <= GIVE_UP_MS) throw e;
           new Notice(
-            `vault-mirror: gave up on ${req.op} ${req.path ?? req.from} after ${TRIES} tries: ${e.message}`,
+            `vault-mirror: gave up on ${req.op} ${req.path ?? req.from} after a day of failures: ${e.message}`,
           );
-        else if (!(e instanceof Refused)) throw e;
+        } else if (!(e instanceof Refused)) throw e;
         console.warn('vault-mirror: dropping', req, e);
       }
       this.backlog.shift();
