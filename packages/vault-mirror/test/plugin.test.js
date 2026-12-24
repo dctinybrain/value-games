@@ -424,3 +424,23 @@ test('a URL changed while a request was on its way: the old answer blames nothin
   fake.replyWith(() => undefined);
   plugin.onunload();
 });
+
+test('"sent N" counts only files that went', async () => {
+  const root = join(dir, 'vault12');
+  await fs.mkdir(root);
+  fake.answerWith(makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex));
+  const vault = fake.makeApp({ 'a.md': 'a\n', 'x.md': 'x\n' });
+  // x.md reads for the hash, then is gone when its turn to send comes
+  const { read } = vault.app.vault;
+  let reads = 0;
+  vault.app.vault.read = async (/** @type {any} */ f) => {
+    if (f.path === 'x.md' && (reads += 1) > 1) throw Error('ENOENT');
+    return read(f);
+  };
+  const plugin = new VaultMirror(vault.app);
+  await plugin.onload();
+  await until(
+    () => fake.notices.at(-1) === 'vault-mirror: in sync; sent 1 file(s)',
+  );
+  plugin.onunload();
+});

@@ -327,7 +327,8 @@ export default class VaultMirror extends Plugin {
   }
 
   /**
-   * Send `f` as a patch against what was last sent, or whole.
+   * Send `f` as a patch against what was last sent, or whole; whether
+   * anything went.
    *
    * @param {TFile} f
    */
@@ -335,29 +336,29 @@ export default class VaultMirror extends Plugin {
     const { vault } = this.app;
     if (!isText(f)) {
       const bytes = await this.local(f, g => vault.readBinary(g));
-      if (bytes === undefined) return;
+      if (bytes === undefined) return false;
       const hash = await sha256Hex(bytes);
-      if (this.sent.get(f.path) === hash) return;
+      if (this.sent.get(f.path) === hash) return false;
       await this.post({
         op: 'put',
         path: f.path,
         base64: arrayBufferToBase64(bytes),
       });
       this.sent.set(f.path, hash);
-      return;
+      return true;
     }
     const text = await this.local(f, g => vault.read(g));
-    if (text === undefined) return;
+    if (text === undefined) return false;
     const before = this.sent.get(f.path);
     if (typeof before === 'string') {
       const op = diffOp(before, text);
-      if (op === undefined) return;
+      if (op === undefined) return false;
       if (op) {
         const patch = { expectedFileHash: await textSha256(before), ops: [op] };
         const result = await this.post({ op: 'edit', path: f.path, patch });
         if (result.success) {
           this.sent.set(f.path, text);
-          return;
+          return true;
         }
         console.warn(
           'vault-mirror: patch refused; sending whole',
@@ -368,6 +369,7 @@ export default class VaultMirror extends Plugin {
     }
     await this.post({ op: 'put', path: f.path, text });
     this.sent.set(f.path, text);
+    return true;
   }
 
   /**
@@ -436,6 +438,7 @@ export default class VaultMirror extends Plugin {
       /** @type {string[]} */
       const refused = [];
       const held = this.renamedTo;
+      let sent = 0;
       for (const f of todo) {
         // the mirror gets these by a rename still to go; a put now would
         // be clobbered by it
@@ -443,7 +446,7 @@ export default class VaultMirror extends Plugin {
           continue;
         this.sent.delete(f.path);
         try {
-          await this.run(() => this.send(f));
+          if (await this.run(() => this.send(f))) sent += 1;
         } catch (e) {
           if (e instanceof Refused) {
             console.warn('vault-mirror: refused', f.path, e);
@@ -455,7 +458,6 @@ export default class VaultMirror extends Plugin {
       if (again) throw again;
       this.failing = false;
       this.delay = this.retryMs;
-      const sent = todo.length - refused.length;
       /** @param {string[]} paths */
       const some = paths =>
         paths.slice(0, 3).join(', ') + (paths.length > 3 ? ', …' : '');
