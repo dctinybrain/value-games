@@ -71,11 +71,55 @@ test('a purse and a payment kept in a durable zone work after a restart', t => {
   const kept: MapStore<string, any> = zone.mapStore('kept');
   const purse: Purse<'nat'> = kept.get('purse');
   const payment: Payment<'nat'> = kept.get('payment');
-  t.is(String(purse), '[object Alleged: BUCKS Purse purse]');
+  t.is(String(purse), '[object Alleged: Purse purse]');
   t.is(purse.getCurrentAmount().value, 7n);
   t.is(purse.getCurrentAmount().brand, kit.brand, 'the same brand');
   t.is(purse.deposit(payment).value, 3n);
   t.is(purse.getCurrentAmount().value, 10n);
+});
+
+test('a renamed commodity keeps its purses and brand after a restart', t => {
+  const { db, close } = makeLedger();
+  t.teardown(close);
+  const kv = makeMemoryVatstore();
+  const makeGuid = mockMakeGuid();
+
+  let commodityGuid: Guid;
+  {
+    const zone = startVat(kv);
+    const kit = createIssuerKit(
+      harden({
+        db,
+        commodity: harden({ namespace: 'COMMODITY', mnemonic: 'BUCKS' }),
+        makeGuid,
+        nowMs: makeTestClock(),
+        zone,
+      }),
+    );
+    ({ commodityGuid } = kit);
+    const purse = kit.issuer.makeEmptyPurse();
+    purse.deposit(
+      kit.mint.mintPayment(harden({ brand: kit.brand, value: 10n })),
+    );
+    const kept: MapStore<string, object> = zone.mapStore('kept');
+    kept.init('purse', purse);
+    kept.init('brand', kit.brand);
+  }
+
+  // the bookkeeper renames it in GnuCash
+  db.prepare(
+    'UPDATE commodities SET mnemonic = ?, fullname = ? WHERE guid = ?',
+  ).run('BUX', 'Bucks, renamed', commodityGuid);
+
+  const zone = startVat(kv);
+  const { kit } = openIssuerKit(
+    harden({ db, commodityGuid, makeGuid, nowMs: makeTestClock(), zone }),
+  );
+  const kept: MapStore<string, any> = zone.mapStore('kept');
+  t.is(kept.get('brand'), kit.brand, 'the same brand');
+  const purse: Purse<'nat'> = kept.get('purse');
+  t.is(purse.getCurrentAmount().value, 10n);
+  t.is(kit.brand.getAllegedName(), 'Bucks, renamed');
 });
 
 test('two payments reified from one check can deposit only once', t => {

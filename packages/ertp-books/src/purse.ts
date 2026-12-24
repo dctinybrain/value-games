@@ -15,7 +15,6 @@ type PurseFactoryOptions = {
   zone: Zone;
   db: SqlDatabase;
   commodityGuid: Guid;
-  commodityLabel: string;
   makeAmount: (value: bigint) => AmountLike;
   makePayment: (
     amount: AmountLike,
@@ -39,7 +38,6 @@ export const makePurseFactory = ({
   zone,
   db,
   commodityGuid,
-  commodityLabel,
   makeAmount,
   makePayment,
   consumePayment,
@@ -52,7 +50,7 @@ export const makePurseFactory = ({
     zone.mapStore('depositFacetGuids');
 
   const makePurseKit = zone.exoClassKit(
-    `${commodityLabel} Purse`,
+    'Purse',
     undefined,
     (accountGuid: Guid) => ({ accountGuid }),
     {

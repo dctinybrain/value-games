@@ -117,6 +117,9 @@ const makeIssuerKitForCommodity = ({
   zone: Zone;
   unsealer: Unsealer; // <<< ADDED
 }): IssuerKitForCommodity & Pick<IssuerKitWithPurseGuids, 'purses'> => {
+  // The commodity's guid keeps its kinds apart from other commodities',
+  // so their tags are fixed: a tag is a storage key, and a name taken from
+  // the commodity would change when the bookkeeper renames it.
   const zone = parentZone.subZone(commodityGuid);
   // TODO: consider validation of DB capability and schema.
   const displayInfo = harden({ assetKind: 'nat' as const });
@@ -145,12 +148,7 @@ const makeIssuerKitForCommodity = ({
       .get(holdingSplitGuid, balanceAccountGuid);
     return row?.reconcile_state === 'n';
   };
-  const makePaymentObject = zone.exoClass(
-    `${commodityLabel} Payment`,
-    undefined,
-    () => ({}),
-    {},
-  );
+  const makePaymentObject = zone.exoClass('Payment', undefined, () => ({}), {});
   const makePayment = (
     amount: AmountLike,
     sourceAccountGuid: Guid,
@@ -198,20 +196,19 @@ const makeIssuerKitForCommodity = ({
       zone,
       db,
       commodityGuid,
-      commodityLabel,
       makeAmount,
       makePayment,
       consumePayment,
       transferRecorder,
       getBrand: () => brand,
     });
-  const brand = zone.exo(`${commodityLabel} Brand`, undefined, {
+  const brand = zone.exo('Brand', undefined, {
     isMyIssuer: async (allegedIssuer: object) => allegedIssuer === issuer,
     getAllegedName: () => getAllegedName(),
     getDisplayInfo: () => displayInfo,
     getAmountShape: () => amountShape,
   });
-  const issuer = zone.exo(`${commodityLabel} Issuer`, undefined, {
+  const issuer = zone.exo('Issuer', undefined, {
     getBrand: () => brand,
     getAllegedName: () => getAllegedName(),
     getAssetKind: () => 'nat' as const,
@@ -236,7 +233,7 @@ const makeIssuerKitForCommodity = ({
     commodityGuid,
     accountType: 'STOCK',
   });
-  const mint = zone.exo(`${commodityLabel} Mint`, undefined, {
+  const mint = zone.exo('Mint', undefined, {
     getIssuer: () => issuer,
     mintPayment: (amount: AmountLike) => {
       const amountValue = assertAmount(amount);
@@ -262,14 +259,14 @@ const makeIssuerKitForCommodity = ({
     mintRecoveryPurse,
     displayInfo,
   }) as unknown as NatIssuerKit;
-  const mintInfo = zone.exo(`${commodityLabel} MintInfoAccess`, undefined, {
+  const mintInfo = zone.exo('MintInfoAccess', undefined, {
     getMintInfo: () =>
       harden({
         holdingAccountGuid: balanceAccountGuid,
         recoveryPurseGuid: mintRecoveryGuid,
       }),
   });
-  const payments = zone.exo(`${commodityLabel} PaymentAccess`, undefined, {
+  const payments = zone.exo('PaymentAccess', undefined, {
     getCheckNumber: (payment: object) => {
       if (!holds.has(payment)) throw new Error('unknown payment');
       return holds.get(payment).checkNumber;
@@ -333,7 +330,7 @@ const makeIssuerKitForCommodity = ({
       );
     },
   });
-  const accounts = zone.exo(`${commodityLabel} AccountAccess`, undefined, {
+  const accounts = zone.exo('AccountAccess', undefined, {
     makeAccountPurse: (accountGuid: Guid) => {
       if (accountGuid === balanceAccountGuid) {
         throw new Error('holding account is not externally accessible');
@@ -348,7 +345,7 @@ const makeIssuerKitForCommodity = ({
     },
   });
   // only createIssuerKit hands it out, but every incarnation defines it
-  const purses = zone.exo(`${commodityLabel} PurseGuids`, undefined, {
+  const purses = zone.exo('PurseGuids', undefined, {
     getGuid: (purse: object) => {
       const guid = purseGuidOf(purse);
       if (!guid) throw new Error('unknown purse');
