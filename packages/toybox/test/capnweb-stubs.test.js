@@ -39,6 +39,8 @@ const makeFakeKernel = objects => {
   const send = async (vref, method, capdata) => {
     const target = /** @type {any} */ (byVref.get(vref));
     const args = /** @type {Passable[]} */ (fromCapData(capdata));
+    if (typeof target[method] !== 'function')
+      throw Error(`no method ${method}`);
     return toCapData(harden(await target[method](...args)));
   };
   return { send, byVref };
@@ -168,4 +170,71 @@ test("a nonce recorded ahead of time doesn't pass the client's own object as a k
 
   assert.equal(await one.take(one), 'ok', 'a later reveal still works');
   assert.equal(seen[0], kernel.byVref.get('o-1'));
+});
+
+test('a rejection reaches the client as an answer does: a passable, mapped', async t => {
+  const kernel = makeFakeKernel({
+    'o-1': {
+      fail: () => {
+        throw Object.assign(RangeError('too big'), {
+          secret: 'kept in the kernel',
+        });
+      },
+      odd: () => {
+        throw harden({ notAnError: () => {} });
+      },
+    },
+  });
+  const client = connect(t, makeCapnwebStubs(kernel.send, counter()));
+  const obj = client.stub('o-1');
+
+  const err = await obj.fail().catch((/** @type {any} */ e) => e);
+  assert.ok(err instanceof RangeError);
+  assert.equal(err.message, 'too big');
+  assert.ok(!Object.hasOwn(err, 'secret'), 'no props of its own');
+
+  await assert.rejects(async () => obj.odd(), /no passable reason/);
+  await assert.rejects(async () => obj.nope(), /no method nope/);
+});
+
+test('a property get is a method, as the kernel sends it', async t => {
+  const kernel = makeFakeKernel({ 'o-1': { name: () => 'one' } });
+  const client = connect(t, makeCapnwebStubs(kernel.send, counter()));
+  const name = await client.stub('o-1').name;
+  assert.equal(await name(), 'one');
+});
+
+test('a disconnect mid-reveal ends the call', async t => {
+  /** @type {Passable[]} */
+  const seen = [];
+  const kernel = makeFakeKernel({
+    'o-1': { take: x => (seen.push(x), 'ok') },
+  });
+  const { port1, port2 } = new MessageChannel();
+  t.after(() => port1.close());
+  class Main extends RpcTarget {
+    /** @param {Vref} vref */
+    stub(vref) {
+      return stubs.stubFor(vref);
+    }
+  }
+  const stubs = makeCapnwebStubs(kernel.send, counter());
+  newMessagePortRpcSession(/** @type {any} */ (port1), new Main());
+  const client = /** @type {any} */ (
+    newMessagePortRpcSession(/** @type {any} */ (port2))
+  );
+  /** @type {() => void} */
+  let asked = () => {};
+  const revealing = new Promise(resolve => (asked = () => resolve(undefined)));
+  class Stalls extends RpcTarget {
+    [REVEAL]() {
+      asked();
+      return new Promise(() => {});
+    }
+  }
+  const call = client.stub('o-1').take(new Stalls());
+  await revealing;
+  port2.postMessage(null); // as Cap'n Web says its peer is gone
+  await assert.rejects(async () => call, /closed/);
+  assert.deepEqual(seen, []);
 });

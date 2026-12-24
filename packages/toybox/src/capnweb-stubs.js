@@ -1,8 +1,10 @@
 /**
  * @file Kernel objects as Cap'n Web stubs, for a session on the admin
  * socket: a plain Cap'n Web client calls them as it would any stub, and
- * their arguments and answers are passables, mapped as
- * ./capnweb-passable.js says.
+ * their arguments, answers, and rejections are passables, mapped as
+ * ./capnweb-passable.js says. A rejection is the kernel's reason as
+ * marshal passes it, so no stack or props of its own reach the client.
+ * Any method name, as a property get, is a method: there are no others.
  *
  * A stub lasts as long as its session, as the session's vrefs do. The
  * session exports nothing: a stub of the client's own, as an argument, is
@@ -128,7 +130,13 @@ export const makeCapnwebStubs = (send, makeNonce) => {
             };
           return async (/** @type {unknown[]} */ ...args) => {
             const passable = await passableOf(args);
-            const answer = await send(vref, name, marshal.toCapData(passable));
+            /** @type {CapData} */
+            let answer;
+            try {
+              answer = await send(vref, name, marshal.toCapData(passable));
+            } catch (reason) {
+              throw rejectionOf(reason);
+            }
             return capnwebOf(marshal.fromCapData(answer));
           };
         },
@@ -322,6 +330,24 @@ export const makeCapnwebStubs = (send, makeNonce) => {
   const capnwebOf = passable => {
     outgoing = [];
     return decodeFromCapnweb(encode(passable), native);
+  };
+
+  /**
+   * Why a send failed, as Cap'n Web values, as an answer is.
+   *
+   * @param {unknown} reason
+   */
+  const rejectionOf = reason => {
+    /** @type {Passable} */
+    let passable;
+    try {
+      passable = marshal.fromCapData(
+        marshal.toCapData(/** @type {Passable} */ (harden(reason))),
+      );
+    } catch {
+      passable = harden(Error('the kernel rejected with no passable reason'));
+    }
+    return capnwebOf(passable);
   };
 
   return harden({
