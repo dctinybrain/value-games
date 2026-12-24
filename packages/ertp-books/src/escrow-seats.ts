@@ -222,6 +222,10 @@ export const makeEscrows = ({
         const refundAccount = accountOfDepositFacet(refund, mine.commodity);
         const payoutAccount = accountOfDepositFacet(payout, theirs.commodity);
         const { issuer } = issuerOf(mine.commodity);
+        // ERTP types isLive's payment with any AssetKind, not 'nat'
+        if (!(await issuer.isLive(payment as Payment))) {
+          throw Error('not a live payment of that brand');
+        }
         const amount = await issuer.getAmountOf(payment);
         if (amount.value !== BigInt(mine.value)) {
           throw Error(`offer must give exactly ${mine.value}`);

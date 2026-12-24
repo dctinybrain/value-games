@@ -401,8 +401,10 @@ test('a payment or payout of the wrong brand is refused', async t => {
   const usdc = books.issuers.usdc.makeEmptyPurse();
   const stock = books.issuers.stock.makeEmptyPurse();
   const wrongPayment = mint('stock', 300n);
-  await t.throwsAsync(() =>
-    a.offer(wrongPayment, usdc.getDepositFacet(), stock.getDepositFacet()),
+  await t.throwsAsync(
+    () =>
+      a.offer(wrongPayment, usdc.getDepositFacet(), stock.getDepositFacet()),
+    { message: 'not a live payment of that brand' },
   );
   t.true(await books.issuers.stock.isLive(wrongPayment as never));
   const payment = mint('usdc', 300n);
