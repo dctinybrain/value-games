@@ -225,7 +225,8 @@ export default class VaultMirror extends Plugin {
         url: url.slice(0, hash),
         method: 'POST',
         contentType: 'application/json',
-        body: JSON.stringify({ ...req, key: url.slice(hash + 1) }),
+        headers: { authorization: `Bearer ${url.slice(hash + 1)}` },
+        body: JSON.stringify(req),
         throw: false,
       });
     } catch (e) {

@@ -60,11 +60,14 @@ let reply = () => undefined;
 export const replyWith = r => {
   reply = r;
 };
-/** @param {{ body: string }} req */
-export const requestUrl = async ({ body }) => {
+/** @param {{ body: string, headers?: Record<string, string> }} req */
+export const requestUrl = async ({ body, headers }) => {
   const req = JSON.parse(body);
   if (down) throw Error('net::ERR_CONNECTION_REFUSED');
   requests.push(req);
+  // the key in makeApp's url, in the header, as the mirror checks it
+  if (headers?.authorization !== 'Bearer k' || 'key' in req)
+    return { status: 403, text: '{"error":"wrong key"}', json: undefined };
   const odd = reply(req);
   if (odd) return { ...odd, json: undefined };
   const json = await server?.handle(req);

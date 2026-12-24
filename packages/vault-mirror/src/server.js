@@ -3,7 +3,7 @@
  * Serve a vault mirror: `server.js DIR [--host H] [--port P]`.
  *
  * Writes into DIR only. Prints a webkey URL, whose #fragment is the key;
- * the plugin sends the key in each request's body. The key is kept in
+ * the plugin sends the key in each request's Authorization header. The key is kept in
  * DIR/../.vault-mirror-key so it survives restarts.
  */
 import '@endo/init/debug.js';
@@ -114,6 +114,14 @@ const server = createServer(async (req, res) => {
   };
   if (req.method === 'GET') return serveFile(req, res);
   if (req.method !== 'POST') return answer(405, { error: 'GET or POST' });
+  // before reading the body, so only a key holder can make us buffer it
+  const auth = req.headers.authorization ?? '';
+  if (!auth.startsWith('Bearer ') || !keyOk(auth.slice('Bearer '.length))) {
+    res.setHeader('connection', 'close');
+    return answer(403, { error: 'wrong key' });
+  }
+  if (Number(req.headers['content-length']) > MAX_BODY)
+    return answer(413, { error: 'too big' });
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -127,7 +135,6 @@ const server = createServer(async (req, res) => {
   } catch {
     return answer(400, { error: 'not JSON' });
   }
-  if (!keyOk(body?.key)) return answer(403, { error: 'wrong key' });
   try {
     const result = await mirror.handle(body);
     console.log(body.op, body.path ?? body.from ?? '', result?.success ?? '');
