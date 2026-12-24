@@ -134,10 +134,11 @@ const server = createServer(async (req, res) => {
     return answer(200, result);
   } catch (e) {
     if (e instanceof Refused) return answer(400, { error: e.message });
-    console.error(body.op, body.path ?? '', e);
+    // the whole error, with its server paths, goes to the log only
+    console.error(body.op, body.path ?? body.from ?? '', e);
     const code = codeOf(e);
     if (code && STUCK.has(code)) return answer(409, { error: code });
-    return answer(500, { error: String(/** @type {Error} */ (e).message) });
+    return answer(500, { error: code ?? 'internal error' });
   }
 });
 server.listen(Number(values.port), values.host, () =>
