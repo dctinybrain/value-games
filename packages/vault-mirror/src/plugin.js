@@ -24,14 +24,15 @@ const isText = f => TEXT.has(f.extension);
 
 /** The mirror refused the request (a 4xx): retrying won't change it. */
 class Refused extends Error {}
-/**
- * The mirror answered but couldn't do it now (a 5xx), or won't hear us
- * yet (a wrong key, no URL): worth retrying.
- */
+/** The mirror answered but couldn't do it now (a 5xx): worth retrying. */
 class NotNow extends Error {}
+/**
+ * No URL, or the mirror doesn't know its key (a 401 or 403): nothing to
+ * retry until the URL in settings changes.
+ */
+class BadKey extends Error {}
 /** @param {number} status */
-const retryable = status =>
-  status >= 500 || [401, 403, 408, 429].includes(status);
+const retryable = status => status >= 500 || [408, 429].includes(status);
 
 /**
  * Sends each change to the mirror, one request at a time. While the mirror
@@ -60,6 +61,8 @@ export default class VaultMirror extends Plugin {
   down = false;
   /** whether something awaits a retry; cleared by a resync that ends clean */
   failing = false;
+  /** whether the URL or its key is wrong; cleared when the URL changes */
+  badKey = false;
   retryMs = RETRY_MS;
   delay = RETRY_MS;
   /** @type {number | undefined} */
@@ -197,6 +200,11 @@ export default class VaultMirror extends Plugin {
       new Notice(`vault-mirror: ${e.message}`);
       return;
     }
+    if (e instanceof BadKey) {
+      if (!this.badKey) new Notice(`vault-mirror: ${e.message}`);
+      this.badKey = true;
+      return;
+    }
     if (!this.failing)
       new Notice(
         e instanceof NotNow
@@ -212,6 +220,14 @@ export default class VaultMirror extends Plugin {
     this.delay = Math.min(this.delay * 2, RETRY_MAX_MS);
   }
 
+  /** A new mirror URL: save it, and try it. @param {string} url */
+  async setUrl(url) {
+    this.settings.url = url.trim();
+    this.badKey = false;
+    await this.save();
+    this.retryNow();
+  }
+
   retryNow() {
     window.clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
@@ -222,7 +238,8 @@ export default class VaultMirror extends Plugin {
   async post(req) {
     const { url } = this.settings;
     const hash = url.indexOf('#');
-    if (hash < 0) throw new NotNow('no mirror URL with a #key in settings');
+    if (hash < 0)
+      throw new BadKey('no mirror URL with a #key in settings; set one');
     let res;
     try {
       res = await requestUrl({
@@ -240,6 +257,10 @@ export default class VaultMirror extends Plugin {
     this.down = false;
     if (res.status === 200) return res.json;
     const what = `${res.status} on ${req.op} ${req.path ?? req.from ?? ''}: ${String(res.text).slice(0, 200)}`;
+    if (res.status === 401 || res.status === 403)
+      throw new BadKey(
+        `the mirror doesn't know this key (${res.status}); check the #key in the mirror URL in settings`,
+      );
     throw retryable(res.status) ? new NotNow(what) : new Refused(what);
   }
 
@@ -396,10 +417,9 @@ class MirrorSettings extends PluginSettingTab {
       .setName('Mirror URL')
       .setDesc('As the mirror printed it, with its #key.')
       .addText(t =>
-        t.setValue(this.plugin.settings.url).onChange(async url => {
-          this.plugin.settings.url = url.trim();
-          await this.plugin.save();
-        }),
+        t
+          .setValue(this.plugin.settings.url)
+          .onChange(url => this.plugin.setUrl(url)),
       );
   }
 }

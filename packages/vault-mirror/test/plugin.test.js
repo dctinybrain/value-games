@@ -285,3 +285,32 @@ test('resyncs asked for at once run one at a time', async () => {
   );
   plugin.onunload();
 });
+
+test('a wrong key says so once, and waits for a new URL', async () => {
+  const root = join(dir, 'vault8');
+  await fs.mkdir(root);
+  fake.answerWith(makeMirror(makeTree(root, fs), applyEditPatch, sha256Hex));
+  const vault = fake.makeApp({ 'a.md': 'a\n' });
+  vault.app.data.url = 'http://mirror.example/#wrong';
+  const plugin = new VaultMirror(vault.app);
+  plugin.retryMs = plugin.delay = 50;
+  const before = fake.notices.length;
+  fake.requests.length = 0;
+  await plugin.onload();
+  vault.remove('a.md');
+  await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual(fake.notices.slice(before), [
+    "vault-mirror: the mirror doesn't know this key (403); check the #key in the mirror URL in settings",
+  ]);
+  assert.equal(fake.requests.length, 2);
+  assert.equal(plugin.backlog.length, 1);
+
+  vault.modify('b.md', 'b\n');
+  await plugin.setUrl(' http://mirror.example/#k ');
+  /** @param {string} p */
+  const there = p => fs.readFile(join(root, p), 'utf8').catch(() => undefined);
+  await until(async () => (await there('b.md')) === 'b\n');
+  await until(() => !plugin.backlog.length);
+  assert.equal(vault.app.data.url, 'http://mirror.example/#k');
+  plugin.onunload();
+});
