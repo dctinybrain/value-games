@@ -67,6 +67,8 @@ test('paths stay in the vault, and out of .git', async () => {
     'notes/HEAD',
     'HEAD',
     'notes/HEAD/',
+    'n/HEAD/x.md',
+    'n/head/x.md',
     'notes/head',
     'Head',
     'notes/.git/config',
