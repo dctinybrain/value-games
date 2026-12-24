@@ -134,7 +134,9 @@ export const makeEscrow = ({
       },
     },
   );
-  return zone.exo('Escrow', undefined, {
+  // annotated apart from the exo: its guard type blocks inferring the
+  // parameters from EscrowFacet
+  const methods: EscrowFacet = {
     makeOffer: (left, right, checkNumber, description = 'escrow') => {
       assertCheckNumberAvailable(checkNumber);
       const leftAmount = assertAmount(left.amount);
@@ -196,5 +198,6 @@ export const makeEscrow = ({
         live: true,
       });
     },
-  });
+  };
+  return zone.exo('Escrow', undefined, methods);
 };
