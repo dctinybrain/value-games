@@ -10,6 +10,7 @@ import {
   asGuid,
   createIssuerKit,
   initGnuCashSchema,
+  makeChartFacet,
   openIssuerKit,
   wrapBetterSqlite3Database,
 } from '../src/index.js';
@@ -17,6 +18,7 @@ import { mockMakeGuid } from '../src/guids.js';
 import type { SqlDatabase } from '../src/sql-db.js';
 import { makeTestClock } from './mock-io.js';
 import { makeHeapZone } from '@vattr/toybox/src/vat/heap-zone.js';
+import { makeEscrow } from '../src/escrow.js';
 
 const seedAccountBalance = (
   db: SqlDatabase,
@@ -261,4 +263,61 @@ test('openAccountPurse rejects the holding account', t => {
   t.throws(() => reopened.accounts.openAccountPurse(asGuid(row!.guid)), {
     message: /holding/i,
   });
+});
+
+test('a second chart facet or escrow of a commodity must have the same powers', t => {
+  const rawDb = new Database(':memory:');
+  const db = wrapBetterSqlite3Database(rawDb);
+  t.teardown(() => rawDb.close());
+  initGnuCashSchema(db);
+  const makeGuid = mockMakeGuid();
+  const nowMs = makeTestClock();
+  const zone = makeHeapZone();
+  const kit = createIssuerKit(
+    harden({
+      db,
+      commodity: harden({ namespace: 'COMMODITY', mnemonic: 'BUCKS' }),
+      makeGuid,
+      nowMs,
+      zone,
+    }),
+  );
+  const { commodityGuid } = kit;
+
+  const getGuidFromSealed = (sealed: unknown) =>
+    kit.purses.getGuidFromSealed(sealed);
+  const chart = makeChartFacet({ db, zone, commodityGuid, getGuidFromSealed });
+  t.is(makeChartFacet({ db, zone, commodityGuid, getGuidFromSealed }), chart);
+  t.throws(
+    () =>
+      makeChartFacet({
+        db,
+        zone,
+        commodityGuid,
+        getGuidFromSealed: () => asGuid('0'.repeat(32)),
+      }),
+    {
+      message:
+        'a chart facet of this commodity was already made with other powers',
+    },
+  );
+
+  const config = {
+    db,
+    zone,
+    commodityGuid,
+    holdingAccountGuid: kit.mintInfo.getMintInfo().holdingAccountGuid,
+    getPurseGuid: (purse: object) => kit.purses.getGuid(purse),
+    brand: kit.brand,
+    makeGuid,
+    nowMs,
+  };
+  const escrow = makeEscrow(config);
+  t.is(makeEscrow(config), escrow);
+  t.throws(
+    () => makeEscrow({ ...config, getPurseGuid: () => asGuid('0'.repeat(32)) }),
+    {
+      message: 'an escrow of this commodity was already made with other powers',
+    },
+  );
 });

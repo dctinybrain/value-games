@@ -2,6 +2,7 @@ import type { Zone } from '@vattr/toybox/src/types.js';
 import type { SqlDatabase } from './sql-db.js';
 import type { ChartFacet, Guid } from './types.js';
 import { requireAccountCommodity } from './db-helpers.js';
+import { madeWith } from './jessie-tools.js';
 
 /**
  * @file Chart facet for placing purse accounts into a community chart of accounts.
@@ -63,7 +64,7 @@ export const makeChartFacet = ({
     );
   };
 
-  return zone.subZone(commodityGuid).exo('ChartFacet', undefined, {
+  const facet = zone.subZone(commodityGuid).exo('ChartFacet', undefined, {
     placePurse: ({
       sealedPurse,
       name,
@@ -114,4 +115,9 @@ export const makeChartFacet = ({
       });
     },
   });
+  return madeWith(
+    facet,
+    [db, getGuidFromSealed],
+    'a chart facet of this commodity',
+  );
 };

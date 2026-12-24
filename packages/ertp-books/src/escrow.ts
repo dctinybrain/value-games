@@ -1,5 +1,5 @@
 import type { Zone } from '@vattr/toybox/src/types.js';
-import { Nat } from './jessie-tools.js';
+import { madeWith, Nat } from './jessie-tools.js';
 import type { AmountLike, EscrowFacet, Guid } from './types.js';
 import type { SqlDatabase } from './sql-db.js';
 import { requireAccountCommodity } from './db-helpers.js';
@@ -108,32 +108,6 @@ export const makeEscrow = ({
       txGuid,
     );
   };
-  const makeOffer = zone.exoClass(
-    'EscrowOffer',
-    undefined,
-    (record: EscrowRecord) => ({ ...record }),
-    {
-      accept(): void {
-        const { state } = this;
-        if (!state.live) throw new Error('escrow offer not live');
-        state.live = false;
-        retargetSplit(state.leftHoldingSplitGuid, state.leftToAccountGuid);
-        retargetSplit(state.rightHoldingSplitGuid, state.rightToAccountGuid);
-        markCleared(state.txGuid);
-      },
-      cancel(): void {
-        const { state } = this;
-        if (!state.live) throw new Error('escrow offer not live');
-        state.live = false;
-        retargetSplit(state.leftHoldingSplitGuid, state.leftAccountGuid);
-        retargetSplit(state.rightHoldingSplitGuid, state.rightAccountGuid);
-        markCleared(state.txGuid);
-      },
-      getOfferId(): string {
-        return this.state.txGuid;
-      },
-    },
-  );
   // annotated apart from the exo: its guard type blocks inferring the
   // parameters from EscrowFacet
   const methods: EscrowFacet = {
@@ -199,5 +173,37 @@ export const makeEscrow = ({
       });
     },
   };
-  return zone.exo('Escrow', undefined, methods);
+  const escrow = madeWith(
+    zone.exo('Escrow', undefined, methods),
+    [db, holdingAccountGuid, getPurseGuid, brand, makeGuid, nowMs],
+    'an escrow of this commodity',
+  );
+  // after the check, so a refused call doesn't redefine the offers
+  const makeOffer = zone.exoClass(
+    'EscrowOffer',
+    undefined,
+    (record: EscrowRecord) => ({ ...record }),
+    {
+      accept(): void {
+        const { state } = this;
+        if (!state.live) throw new Error('escrow offer not live');
+        state.live = false;
+        retargetSplit(state.leftHoldingSplitGuid, state.leftToAccountGuid);
+        retargetSplit(state.rightHoldingSplitGuid, state.rightToAccountGuid);
+        markCleared(state.txGuid);
+      },
+      cancel(): void {
+        const { state } = this;
+        if (!state.live) throw new Error('escrow offer not live');
+        state.live = false;
+        retargetSplit(state.leftHoldingSplitGuid, state.leftAccountGuid);
+        retargetSplit(state.rightHoldingSplitGuid, state.rightAccountGuid);
+        markCleared(state.txGuid);
+      },
+      getOfferId(): string {
+        return this.state.txGuid;
+      },
+    },
+  );
+  return escrow;
 };
