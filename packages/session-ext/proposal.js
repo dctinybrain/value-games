@@ -32,10 +32,11 @@ const KEY = /^[0-9A-Za-z_-]{16,128}$/;
 /** Loopback hosts the manifest's optional_host_permissions name, so only these. */
 const LOOPBACK = ['127.0.0.1', 'localhost'];
 /**
- * A label: no control or format characters, so no line breaks and no
+ * A label: no control, format, private-use, or lone surrogate
+ * characters, and no separators but space, so no line breaks and no
  * bidi overrides to disguise what it names.
  */
-const LABEL = /^[^\p{Cc}\p{Cf}]{1,64}$/u;
+const LABEL = /^(?:[^\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Z}]| ){1,64}$/u;
 
 /**
  * Can a site at `host` set cookies for `domain`: is the host a name, not
@@ -88,7 +89,9 @@ export const parseProposal = text => {
   site.hash = '';
   const label = params.get('label') ?? '';
   if (!LABEL.test(label))
-    throw Error('label: 64 characters at most, none of them control or format');
+    throw Error(
+      'label: 64 characters at most; no control, format, private-use, or separator characters but space',
+    );
   const cookies = params.getAll('cookie');
   if (cookies.length === 0) throw Error('cookie: name one at least');
   for (const name of cookies)
@@ -110,12 +113,12 @@ export const parseProposal = text => {
 };
 
 /**
- * How to name `p`'s site to the user: its host, which the browser vouches
+ * How to name `p`'s site to the user: its host and any port, which the browser vouches
  * for, ahead of the label, which the app chose.
  *
  * @param {Proposal} p
  */
-export const siteName = p => `${new URL(p.site).hostname} (${p.label})`;
+export const siteName = p => `${new URL(p.site).host} (${p.label})`;
 
 /** One proposal per app endpoint and site: a new one replaces it. @param {Proposal} p */
 export const proposalId = p => `${p.endpoint} ${p.site}`;

@@ -72,11 +72,20 @@ test('refuses a link it cannot use, naming parts but not the key', () => {
       link(`key=${KEY}&site=https%3A%2F%2Fwww.example%2F&cookie=a`),
       /^Error: label:/,
     ],
-    ...['a%0Ab', 'a%E2%80%AEb', 'a%E2%80%8Bb', 'a%07b'].map(label => [
+    ...[
+      'a%0Ab',
+      'a%E2%80%AEb',
+      'a%E2%80%8Bb',
+      'a%07b',
+      'a%E2%80%A8b',
+      'a%E2%80%A9b',
+      'a%C2%A0b',
+      'a%EE%80%80b',
+    ].map(label => [
       link(
         `key=${KEY}&site=https%3A%2F%2Fwww.example%2F&label=${label}&cookie=a`,
       ),
-      /^Error: label: 64 characters at most, none of them control or format$/,
+      /^Error: label: 64 characters at most; no control, format, private-use, or separator characters but space$/,
     ]),
   ];
   for (const [text, why] of bad) {
@@ -119,6 +128,10 @@ test("names the cookies' domain, if it's a parent of the site's host", () => {
 
 test('names a site by its host, ahead of the label the app chose', () => {
   assert.equal(siteName(p), 'www.example (Example)');
+  assert.equal(
+    siteName({ ...p, site: 'http://localhost:8080/', label: 'A b' }),
+    'localhost:8080 (A b)',
+  );
 });
 
 test('the review says what is read and where it goes, and what a replacement adds', () => {
