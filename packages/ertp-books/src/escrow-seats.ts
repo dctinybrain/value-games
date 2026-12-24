@@ -74,8 +74,8 @@ const ensureEscrowTable = (db: SqlDatabase) =>
  *   is; throws for a foreign brand
  * @param issuerOf - the issuer and brand of a commodity; no mint
  * @param makeHolding - a new account for an escrow to hold one side in
- * @param openHolding - a holding account's purse. Escrows open only the
- *   holding accounts they made; nothing else enforces that.
+ * @param openHolding - an account's purse. Escrows open only the
+ *   holding accounts in their rows; a host that can should open nothing else.
  * @param depositFacetOf - deposit-only access to an account, for
  *   refunds and payouts. Holdings and these facets are the books' own
  *   `AccountPurse`s, whose payments `types.ts` types only as `object`.
@@ -90,7 +90,7 @@ export const makeEscrows = ({
   commodityOfBrand,
   issuerOf,
   makeHolding,
-  openHolding,
+  openHolding: openAccount,
   depositFacetOf,
   accountOfDepositFacet,
 }: {
@@ -114,6 +114,19 @@ export const makeEscrows = ({
   ) => Guid;
 }) => {
   ensureEscrowTable(db);
+
+  /** `openAccount`, for only the holdings in `books_escrows` */
+  const openHolding = (commodityGuid: Guid, accountGuid: Guid) => {
+    const made = db
+      .prepare<[Guid, Guid, Guid, Guid], { guid: Guid }>(
+        `SELECT guid FROM books_escrows
+         WHERE (a_holding = ? AND a_commodity = ?)
+            OR (b_holding = ? AND b_commodity = ?)`,
+      )
+      .get(accountGuid, commodityGuid, accountGuid, commodityGuid);
+    if (!made) throw Error('not an escrow holding');
+    return openAccount(commodityGuid, accountGuid);
+  };
 
   const seats = new Map<string, EscrowSeat>();
   const seatIds = new WeakMap<object, { escrowGuid: Guid; side: Side }>();
